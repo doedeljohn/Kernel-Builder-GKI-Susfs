@@ -470,7 +470,7 @@ jobs:
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
             echo ">>> Removing KSU dependencies from SUSFS for APatch compatibility..."
             find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
-            sed -i 's/depends on KSU//g' kernel_workspace/common/fs/Kconfig || true
+            find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
             sed -i '/ksu_/d' kernel_workspace/common/fs/susfs.c || true
           fi
 
