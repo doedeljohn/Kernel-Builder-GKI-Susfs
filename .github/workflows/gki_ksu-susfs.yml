@@ -488,11 +488,8 @@ jobs:
           chmod +x scripts/configure_kconfigs.sh
           ./scripts/configure_kconfigs.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ] && [ "${{ inputs.enable_ksu_susfs }}" == "true" ]; then
-            echo "CONFIG_KSU_SUSFS=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
-            echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
-            echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
-            echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
-            sed -i 's/check_defconfig = .*/check_defconfig = "disabled",/g' kernel_workspace/common/BUILD.bazel || true
+            sed -i 's/default n/default y/g' kernel_workspace/common/fs/susfs/Kconfig || true
+            sed -i '/config KSU_SUSFS/,/^$/ s/default n/default y/' kernel_workspace/common/fs/Kconfig || true
           fi
           
       - name: Inject User Source Files
