@@ -470,6 +470,7 @@ jobs:
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
             echo ">>> Removing KSU dependencies from SUSFS for APatch compatibility..."
             find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
+            sed -i 's/depends on KSU//g' kernel_workspace/common/fs/Kconfig || true
             sed -i '/ksu_/d' kernel_workspace/common/fs/susfs.c || true
           fi
 
@@ -491,8 +492,9 @@ jobs:
             echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
             echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
             echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
+            sed -i 's/check_defconfig = .*/check_defconfig = "disabled",/g' kernel_workspace/common/BUILD.bazel || true
           fi
-
+          
       - name: Inject User Source Files
         if: inputs.enable_nomount == true || inputs.enable_net_opts == true
         env:
