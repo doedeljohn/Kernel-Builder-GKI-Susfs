@@ -197,12 +197,18 @@ jobs:
           echo "MANIFEST_URL=https://android.googlesource.com/kernel/manifest" >> $GITHUB_ENV
 
       - name: Configure Build Channels
-        if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true
+        # if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true
+        if: inputs.enable_ksu_susfs == true
         run: |
           echo "=== Configuring Build Channel: ${{ inputs.build_channel }} ==="
 
           # 1. Define global upstream quirks based on the selected variant using local variables
           case "${{ inputs.root_manager }}" in
+           "Stock")
+            U_REPO=""
+            T_BRANCH=""
+            W_FILE=""
+            ;;
             "KernelSU-Next")
               U_REPO="KernelSU-Next/KernelSU-Next"
               T_BRANCH="dev"
@@ -314,7 +320,8 @@ jobs:
           fi
 
       - name: Calculate Dynamic SuSFS Branch
-        if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true
+        # if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true
+        if: inputs.enable_ksu_susfs == true
         run: |
           MANIFEST="${{ env.MANIFEST_BRANCH }}"
 
@@ -440,25 +447,51 @@ jobs:
           bash ./scripts/inject_ksu_variant.sh "${{ inputs.root_manager }}"
 
       - name: Integrate SUSFS common-side
-        if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
+        # if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
+        # env:
+        #   SUSFS_NEXT_URL: ${{ env.SUSFS_REPO_URL }}
+        #   SUSFS_NEXT_REF: ${{ env.SUSFS_BRANCH }}
+        # run: |
+        #   bash ./scripts/integrate_susfs.sh
+        if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         env:
           SUSFS_NEXT_URL: ${{ env.SUSFS_REPO_URL }}
           SUSFS_NEXT_REF: ${{ env.SUSFS_BRANCH }}
         run: |
           bash ./scripts/integrate_susfs.sh
-
+          
       - name: Fix SUSFS Patch Rejections
-        if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
+        # if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
+        # run: |
+        #   bash ./scripts/fix_susfs_rejections.sh
+        if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         run: |
           bash ./scripts/fix_susfs_rejections.sh
+          if [ "${{ inputs.root_manager }}" == "Stock" ]; then
+            echo ">>> Removing KSU dependencies from SUSFS for APatch compatibility..."
+            find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
+            sed -i '/ksu_/d' kernel_workspace/common/fs/susfs.c || true
+          fi
 
       - name: Configure Kconfigs and Fragments
+        # env:
+        #   ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
+        #   ENABLE_NET_OPTS: ${{ inputs.enable_net_opts }}
+        # run: |
+        #   chmod +x scripts/configure_kconfigs.sh
+        #   ./scripts/configure_kconfigs.sh
         env:
           ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
           ENABLE_NET_OPTS: ${{ inputs.enable_net_opts }}
         run: |
           chmod +x scripts/configure_kconfigs.sh
           ./scripts/configure_kconfigs.sh
+          if [ "${{ inputs.root_manager }}" == "Stock" ] && [ "${{ inputs.enable_ksu_susfs }}" == "true" ]; then
+            echo "CONFIG_KSU_SUSFS=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> kernel_workspace/common/arch/arm64/configs/gki_defconfig
+          fi
 
       - name: Inject User Source Files
         if: inputs.enable_nomount == true || inputs.enable_net_opts == true
