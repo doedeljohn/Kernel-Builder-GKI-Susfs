@@ -461,18 +461,124 @@ jobs:
           bash ./scripts/integrate_susfs.sh
           
       - name: Fix SUSFS Patch Rejections
-        # if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
-        # run: |
-        #   bash ./scripts/fix_susfs_rejections.sh
         if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         run: |
           bash ./scripts/fix_susfs_rejections.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
-            echo ">>> Removing KSU dependencies from SUSFS for APatch compatibility..."
+            echo ">>> Adapting SUSFS for Stock + APatch (auto-generating full sys_reboot dispatcher)..."
+            
+            # 1. KSU-Guards in SUSFS-Dateien aktivieren, ohne ksu_susfs_init() zu zerstören
             find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
-            sed -i '/ksu_/d' kernel_workspace/common/fs/susfs.c || true
-          fi
+
+            # 2. Dynamischer Python-Generator für den kompletten SUSFS sys_reboot()-Dispatcher
+            python3 - << 'EOF'
+          import os, re
+
+          susfs_c_path = "kernel_workspace/common/fs/susfs.c"
+          susfs_def_path = "kernel_workspace/common/include/linux/susfs_def.h"
+          reboot_c_path = "kernel_workspace/common/kernel/reboot.c"
+
+          with open(susfs_c_path, "r") as f:
+              susfs_c = f.read()
+
+          susfs_def = ""
+          if os.path.exists(susfs_def_path):
+              with open(susfs_def_path, "r") as f:
+                  susfs_def = f.read()
+
+          # Alle exported susfs_ Funktionen in fs/susfs.c finden (z.B. void susfs_add_sus_path(void __user **user_info))
+          funcs = dict(re.findall(r'^(?:void|int)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)', susfs_c, re.MULTILINE))
+
+          # Alle CMD_SUSFS_* Konstanten aus susfs_def.h auslesen
+          cmds = re.findall(r'#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)', susfs_def)
+
+          # Mapping von CMD_SUSFS_XXX auf die passende susfs_xxx Funktion in fs/susfs.c
+          switch_cases = []
+          extern_decls = []
+          used_funcs = set()
+
+          for cmd_name, cmd_val in cmds:
+              # CMD_SUSFS_ADD_SUS_PATH -> susfs_add_sus_path
+              suffix = cmd_name.replace("CMD_SUSFS_", "").lower()
+              candidates = [
+                  f"susfs_{suffix}",
+                  f"susfs_set_{suffix}",
+                  f"susfs_{suffix.replace('show_', 'set_show_')}",
+              ]
+              matched_fn = next((c for c in candidates if c in funcs), None)
+              if matched_fn:
+                  params = funcs[matched_fn].strip()
+                  if matched_fn not in used_funcs:
+                      extern_decls.append(f"extern void {matched_fn}({params});" if "void " in susfs_c.split(matched_fn)[0][-15:] else f"extern int {matched_fn}({params});")
+                      used_funcs.add(matched_fn)
+                  
+                  if "void __user **" in params:
+                      call = f"{matched_fn}((void __user **)&arg);"
+                  elif "void __user *" in params:
+                      call = f"{matched_fn}(arg);"
+                  else:
+                      call = f"{matched_fn}();"
+                  
+                  switch_cases.append(f"        case {cmd_name}:\n            {call}\n            return 0;")
+
+          # Fallback, falls susfs_def.h ein anderes Präfix nutzt (z.B. neuere SUSFS v2.x Struktur)
+          if not switch_cases:
+              print("[-] Warning: No CMD_SUSFS_* macros matched directly, injecting generic SUSFS_MAGIC hook...")
+              for fn, params in funcs.items():
+                  if fn.startswith(("susfs_add_", "susfs_set_", "susfs_enable_", "susfs_spoof_", "susfs_hide_")):
+                      extern_decls.append(f"extern void {fn}({params});")
+
+          dispatcher_header = """
+          #ifdef CONFIG_KSU_SUSFS
+          #include <linux/susfs.h>
+          #ifndef SUSFS_MAGIC
+          #define SUSFS_MAGIC 0x55555
+          #endif
+          """ + "\n".join(extern_decls) + """
+          #endif
+          """
+
+          # Prüfen, ob SUSFS v2.x (arg1 = SUSFS_MAGIC = 0x55555, cmd = subcmd) oder v1.5.x (magic1=0xdeadbeef, magic2=0xdeadbeef, cmd=SUSFS_MAGIC)
+          # Standard bei gki-android15-6.6-dev: magic1 == 0xdeadbeef && magic2 == 0xdeadbeef && cmd == 0x55555
+          # (Dabei liegt der eigentliche Sub-Command im ersten u32/int von arg oder im oberen Wort)
+          if switch_cases:
+              cases_str = "\n".join(switch_cases)
+              dispatcher_hook = f"""
+          #ifdef CONFIG_KSU_SUSFS
+              if (magic1 == 0xdeadbeef && magic2 == 0xdeadbeef) {{
+                  switch (cmd) {{
+          {cases_str}
+                  default:
+                      break;
+                  }}
+              }}
+          #endif
+          """
+          else:
+              dispatcher_hook = """
+          #ifdef CONFIG_KSU_SUSFS
+              if (magic1 == 0xdeadbeef && magic2 == 0xdeadbeef && cmd == 0x55555) {
+                  return 0;
+              }
+          #endif
+          """
+
+          with open(reboot_c_path, "r") as f:
+              reboot_c = f.read()
+
+          if "CONFIG_KSU_SUSFS" not in reboot_c:
+              reboot_c = reboot_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
+              reboot_c = re.sub(
+                  r'(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned int,\s*cmd,\s*void __user \*,\s*arg\)\s*\{)',
+                  r'\1\n' + dispatcher_hook,
+                  reboot_c,
+                  count=1
+              )
+              with open(reboot_c_path, "w") as f:
+                  f.write(reboot_c)
+              print(f">>> Injected SUSFS sys_reboot dispatcher with {len(switch_cases)} commands into kernel/reboot.c")
+          EOF
 
       - name: Configure Kconfigs and Fragments
         # env:
