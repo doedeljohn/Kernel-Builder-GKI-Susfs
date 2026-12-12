@@ -470,7 +470,7 @@ jobs:
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
 
             python3 -c '
-          import os, re, textwrap
+          import os, re
 
           susfs_c_path = "kernel_workspace/common/fs/susfs.c"
           susfs_def_path = "kernel_workspace/common/include/linux/susfs_def.h"
@@ -493,10 +493,11 @@ jobs:
 
           for cmd_name, cmd_val in cmds:
               suffix = cmd_name.replace("CMD_SUSFS_", "").lower()
+              alt_suffix = suffix.replace("show_", "set_show_")
               candidates = [
                   f"susfs_{suffix}",
                   f"susfs_set_{suffix}",
-                  f"susfs_{suffix.replace(\"show_\", \"set_show_\")}",
+                  f"susfs_{alt_suffix}",
               ]
               matched_fn = next((c for c in candidates if c in funcs), None)
               if matched_fn:
