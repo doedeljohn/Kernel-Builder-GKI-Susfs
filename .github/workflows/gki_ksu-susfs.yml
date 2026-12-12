@@ -469,8 +469,8 @@ jobs:
             find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
 
-            cat << 'EOF' > /tmp/inject_susfs_reboot.py
-          import os, re
+            python3 -c '
+          import os, re, textwrap
 
           susfs_c_path = "kernel_workspace/common/fs/susfs.c"
           susfs_def_path = "kernel_workspace/common/include/linux/susfs_def.h"
@@ -484,8 +484,8 @@ jobs:
               with open(susfs_def_path, "r") as f:
                   susfs_def = f.read()
 
-          funcs = dict(re.findall(r'^(?:void|int)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)', susfs_c, re.MULTILINE))
-          cmds = re.findall(r'#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)', susfs_def)
+          funcs = dict(re.findall(r"^(?:void|int)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)", susfs_c, re.MULTILINE))
+          cmds = re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)", susfs_def)
 
           switch_cases = []
           extern_decls = []
@@ -496,7 +496,7 @@ jobs:
               candidates = [
                   f"susfs_{suffix}",
                   f"susfs_set_{suffix}",
-                  f"susfs_{suffix.replace('show_', 'set_show_')}",
+                  f"susfs_{suffix.replace(\"show_\", \"set_show_\")}",
               ]
               matched_fn = next((c for c in candidates if c in funcs), None)
               if matched_fn:
@@ -527,17 +527,15 @@ jobs:
           if "CONFIG_KSU_SUSFS" not in reboot_c:
               reboot_c = reboot_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
               reboot_c = re.sub(
-                  r'(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned int,\s*cmd,\s*void __user \*,\s*arg\)\s*\{)',
-                  r'\1\n' + dispatcher_hook,
+                  r"(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned int,\s*cmd,\s*void __user \*,\s*arg\)\s*\{)",
+                  r"\1\n" + dispatcher_hook,
                   reboot_c,
                   count=1
               )
               with open(reboot_c_path, "w") as f:
                   f.write(reboot_c)
               print(f">>> Injected SUSFS sys_reboot dispatcher with {len(switch_cases)} commands into kernel/reboot.c")
-          EOF
-            sed -i 's/^[[:space:]]\{10\}//' /tmp/inject_susfs_reboot.py
-            python3 /tmp/inject_susfs_reboot.py
+          '
           fi
 
       - name: Configure Kconfigs and Fragments
