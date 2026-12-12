@@ -486,6 +486,7 @@ jobs:
 
           funcs = dict(re.findall(r"^(?:void|int)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)", susfs_c, re.MULTILINE))
           cmds = re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)", susfs_def)
+          print(f">>> Found {len(funcs)} susfs_* functions in fs/susfs.c and {len(cmds)} CMD_SUSFS_* macros in susfs_def.h")
 
           switch_cases = []
           extern_decls = []
@@ -514,28 +515,34 @@ jobs:
                       call = f"{matched_fn}();"
                   switch_cases.append(f"        case {cmd_name}:\n            {call}\n            return 0;")
 
-          dispatcher_header = "\n#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs.h>\n#ifndef SUSFS_MAGIC\n#define SUSFS_MAGIC 0x55555\n#endif\n" + "\n".join(extern_decls) + "\n#endif\n"
+          dispatcher_header = "\n/* SUSFS_DOORBELL_HDR */\n#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs.h>\n" + "\n".join(extern_decls) + "\n#endif\n"
 
           if switch_cases:
               cases_str = "\n".join(switch_cases)
-              dispatcher_hook = f"\n#ifdef CONFIG_KSU_SUSFS\n    if (magic1 == 0xdeadbeef && magic2 == 0xdeadbeef) {{\n        switch (cmd) {{\n{cases_str}\n        default:\n            break;\n        }}\n    }}\n#endif\n"
+              dispatcher_hook = f"\n    /* SUSFS_DOORBELL_HOOK */\n#ifdef CONFIG_KSU_SUSFS\n    if (magic1 == 0xdeadbeef && magic2 == 0xdeadbeef) {{\n        switch (cmd) {{\n{cases_str}\n        default:\n            break;\n        }}\n    }}\n#endif\n"
           else:
-              dispatcher_hook = "\n#ifdef CONFIG_KSU_SUSFS\n    if (magic1 == 0xdeadbeef && magic2 == 0xdeadbeef && cmd == 0x55555) {\n        return 0;\n    }\n#endif\n"
+              dispatcher_hook = "\n    /* SUSFS_DOORBELL_HOOK */\n#ifdef CONFIG_KSU_SUSFS\n    if (magic1 == 0xdeadbeef && magic2 == 0xdeadbeef && cmd == 0x55555) {\n        return 0;\n    }\n#endif\n"
 
           with open(reboot_c_path, "r") as f:
               reboot_c = f.read()
 
-          if "CONFIG_KSU_SUSFS" not in reboot_c:
+          if "SUSFS_DOORBELL_HOOK" not in reboot_c:
               reboot_c = reboot_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
-              reboot_c = re.sub(
+              new_reboot_c, count = re.subn(
                   r"(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned int,\s*cmd,\s*void __user \*,\s*arg\)\s*\{)",
                   r"\1\n" + dispatcher_hook,
                   reboot_c,
                   count=1
               )
+              if count == 0:
+                  print("[-] ERROR: Could not match SYSCALL_DEFINE4(reboot, ...) in kernel/reboot.c!")
+                  for line in reboot_c.splitlines():
+                      if "reboot" in line and "SYSCALL" in line:
+                          print("    Found line:", line)
+                  exit(1)
               with open(reboot_c_path, "w") as f:
-                  f.write(reboot_c)
-              print(f">>> Injected SUSFS sys_reboot dispatcher with {len(switch_cases)} commands into kernel/reboot.c")
+                  f.write(new_reboot_c)
+              print(f">>> SUCCESS: Injected SUSFS sys_reboot dispatcher with {len(switch_cases)} commands into kernel/reboot.c")
           '
           fi
 
