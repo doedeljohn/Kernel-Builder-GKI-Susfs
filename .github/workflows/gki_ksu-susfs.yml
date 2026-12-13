@@ -465,7 +465,7 @@ jobs:
         run: |
           bash ./scripts/fix_susfs_rejections.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
-            echo ">>> Adapting SUSFS for Stock + APatch (v2.x magic2=0xFAFAFAFA sys_reboot dispatcher)..."
+            echo ">>> Adapting SUSFS for Stock + APatch (unconditional v2.x sys_reboot dispatcher)..."
             find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
 
@@ -516,16 +516,14 @@ jobs:
                       call = f"{matched_fn}();"
                   switch_cases.append(f"            case {cmd_name}:\n                {call}\n                return 0;")
 
-          dispatcher_header = "\n/* SUSFS_DOORBELL_HDR */\n#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs.h>\n#include <linux/uaccess.h>\n" + "\n".join(extern_decls) + "\nstatic int susfs_dispatch_cmd(unsigned int subcmd, void __user *arg) {\n    switch (subcmd) {\n" + "\n".join(switch_cases) + "\n        default:\n            return -EINVAL;\n    }\n}\n#endif\n"
+          dispatcher_header = "\n/* SUSFS_DOORBELL_HDR */\n#include <linux/susfs.h>\n#include <linux/uaccess.h>\n" + "\n".join(extern_decls) + "\nstatic int susfs_dispatch_cmd(unsigned int subcmd, void __user *arg) {\n    switch (subcmd) {\n" + "\n".join(switch_cases) + "\n        default:\n            return -EINVAL;\n    }\n}\n"
 
           dispatcher_hook = """
               /* SUSFS_DOORBELL_HOOK */
-          #ifdef CONFIG_KSU_SUSFS
               if (magic1 == 0xdeadbeef && (magic2 == 0xFAFAFAFA || magic2 == 0x55555 || magic2 == 0xdeadbeef)) {
                   if (susfs_dispatch_cmd(cmd, arg) == 0)
                       return 0;
               }
-          #endif
           """
 
           with open(reboot_c_path, "r") as f:
@@ -544,8 +542,9 @@ jobs:
                   exit(1)
               with open(reboot_c_path, "w") as f:
                   f.write(new_reboot_c)
-              print(f">>> SUCCESS: Injected v2.x SUSFS dispatcher (magic2=0xFAFAFAFA) with {len(switch_cases)} commands")
+              print(f">>> SUCCESS: Injected unconditional SUSFS dispatcher with {len(switch_cases)} commands")
           '
+            grep -n -C 8 "SUSFS_DOORBELL_HOOK" kernel_workspace/common/kernel/reboot.c
           fi
 
       - name: Configure Kconfigs and Fragments
