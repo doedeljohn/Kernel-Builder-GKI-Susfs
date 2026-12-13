@@ -548,12 +548,6 @@ jobs:
           fi
 
       - name: Configure Kconfigs and Fragments
-        # env:
-        #   ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
-        #   ENABLE_NET_OPTS: ${{ inputs.enable_net_opts }}
-        # run: |
-        #   chmod +x scripts/configure_kconfigs.sh
-        #   ./scripts/configure_kconfigs.sh
         env:
           ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
           ENABLE_NET_OPTS: ${{ inputs.enable_net_opts }}
@@ -561,8 +555,18 @@ jobs:
           chmod +x scripts/configure_kconfigs.sh
           ./scripts/configure_kconfigs.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ] && [ "${{ inputs.enable_ksu_susfs }}" == "true" ]; then
-            sed -i 's/default n/default y/g' kernel_workspace/common/fs/susfs/Kconfig || true
-            sed -i '/config KSU_SUSFS/,/^$/ s/default n/default y/' kernel_workspace/common/fs/Kconfig || true
+            echo ">>> Force-enabling CONFIG_KSU_SUSFS and all sub-features in gki_defconfig..."
+            find kernel_workspace/common/fs/ -name "*Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
+            sed -i 's/default n/default y/g' kernel_workspace/common/fs/susfs/Kconfig 2>/dev/null || true
+            sed -i '/config KSU_SUSFS/,/^$/ s/default n/default y/' kernel_workspace/common/fs/Kconfig 2>/dev/null || true
+
+            DEFCONFIG="kernel_workspace/common/arch/arm64/configs/gki_defconfig"
+            echo "CONFIG_KSU_SUSFS=y" >> "$DEFCONFIG"
+            grep -hE "^config KSU_SUSFS_" kernel_workspace/common/fs/Kconfig kernel_workspace/common/fs/susfs/Kconfig 2>/dev/null | \
+              awk '{print "CONFIG_"$2"=y"}' >> "$DEFCONFIG"
+
+            echo ">>> Active SUSFS flags in gki_defconfig:"
+            grep "CONFIG_KSU_SUSFS" "$DEFCONFIG"
           fi
           
       - name: Inject User Source Files
