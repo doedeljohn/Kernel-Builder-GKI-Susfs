@@ -555,21 +555,22 @@ jobs:
           chmod +x scripts/configure_kconfigs.sh
           ./scripts/configure_kconfigs.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ] && [ "${{ inputs.enable_ksu_susfs }}" == "true" ]; then
-            echo ">>> Fixing Kconfig tree so Kleaf savedefconfig keeps CONFIG_KSU_SUSFS=y..."
-            # 1. Alle KSU-Abhängigkeiten aus Kconfig entfernen
+            echo ">>> Ensuring fs/susfs.c and all CONFIG_KSU_SUSFS_* options are active..."
             find kernel_workspace/common/fs/ -name "*Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
-
-            # 2. Falls fs/susfs/Kconfig existiert, aber noch nicht in fs/Kconfig eingebunden ist:
-            if [ -f kernel_workspace/common/fs/susfs/Kconfig ] && ! grep -q "susfs/Kconfig" kernel_workspace/common/fs/Kconfig; then
-              sed -i '/endmenu/i source "fs/susfs/Kconfig"' kernel_workspace/common/fs/Kconfig
-            fi
-
-            # 3. In Kconfig alle SUSFS-Optionen auf default y setzen (damit savedefconfig sie automatisch aktiviert!)
-            sed -i 's/default n/default y/g' kernel_workspace/common/fs/susfs/Kconfig 2>/dev/null || true
-            sed -i '/config KSU_SUSFS/,/^endmenu/ s/default n/default y/g' kernel_workspace/common/fs/Kconfig 2>/dev/null || true
-
-            # 4. In fs/Makefile sicherstellen, dass susfs.o gebaut wird, sobald CONFIG_KSU_SUSFS=y ist
-            grep -n "susfs" kernel_workspace/common/fs/Makefile kernel_workspace/common/fs/Kconfig || true
+            python3 -c '
+          kcfg_path = "kernel_workspace/common/fs/Kconfig"
+          kcfg = open(kcfg_path).read()
+          if "config KSU_SUSFS\n" not in kcfg:
+              block = "\nconfig KSU_SUSFS\n\tbool \"SUSFS\"\n\tdefault y\n"
+              for opt in ["SUS_PATH", "SUS_MOUNT", "SUS_KSTAT", "TRY_UMOUNT", "SPOOF_UNAME", "ENABLE_LOG", "HIDE_KSU_SUSFS_SYMBOLS", "SPOOF_CMDLINE_OR_BOOTCONFIG", "OPEN_REDIRECT", "SUS_MAP"]:
+                  block += f"\nconfig KSU_SUSFS_{opt}\n\tbool \"{opt}\"\n\tdefault y\n"
+              idx = kcfg.rfind("endmenu")
+              kcfg = (kcfg[:idx] + block + "\n" + kcfg[idx:]) if idx != -1 else (kcfg + block)
+              open(kcfg_path, "w").write(kcfg)
+              print(">>> Added KSU_SUSFS Kconfig options with default y to fs/Kconfig")
+          '
+            sed -i 's/obj-\$(CONFIG_KSU_SUSFS)/obj-y/g' kernel_workspace/common/fs/Makefile
+            grep -q "susfs.o" kernel_workspace/common/fs/Makefile || echo "obj-y += susfs.o" >> kernel_workspace/common/fs/Makefile
           fi
           
       - name: Inject User Source Files
