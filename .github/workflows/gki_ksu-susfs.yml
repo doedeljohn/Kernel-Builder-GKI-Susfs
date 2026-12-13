@@ -578,9 +578,7 @@ jobs:
             python3 -c '
           susfs_c_path = "kernel_workspace/common/fs/susfs.c"
           c = open(susfs_c_path).read()
-          # susfs_start_sdcard_monitor_fn sofort beenden, da nur für KSU benötigt
           c = c.replace("void susfs_start_sdcard_monitor_fn(void) {", "void susfs_start_sdcard_monitor_fn(void) {\n\treturn;", 1)
-          # susfs_switch_to_ksu_domain entschärfen
           c = c.replace("void susfs_switch_to_ksu_domain(void) {", "void susfs_switch_to_ksu_domain(void) {\n\treturn;", 1)
           c = c.replace("static void susfs_switch_to_ksu_domain(void) {", "static void susfs_switch_to_ksu_domain(void) {\n\treturn;", 1)
           open(susfs_c_path, "w").write(c)
@@ -627,13 +625,36 @@ jobs:
           int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr) { return 0; }
           int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid) { return 0; }
           void susfs_set_priority_uid_filter(void __user **user_info) {}
-          void susfs_set_cmdline_or_bootconfig(void __user **user_info) {}          
+          void susfs_set_cmdline_or_bootconfig(void __user **user_info) {}
           STUBEOF
             sed -i 's/^[[:space:]]\{10\}//' kernel_workspace/common/fs/ksu_stubs.c
 
             sed -i 's/obj-\$(CONFIG_KSU_SUSFS)/obj-y/g' kernel_workspace/common/fs/Makefile
             grep -q "susfs.o" kernel_workspace/common/fs/Makefile || echo "obj-y += susfs.o" >> kernel_workspace/common/fs/Makefile
             grep -q "ksu_stubs.o" kernel_workspace/common/fs/Makefile || echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
+
+            # 4. KMI/CRC-Prüfung (check_version + check_modstruct_version) für Stock vendor_dlkm-Module entschärfen
+            if [ -f kernel_workspace/common/kernel/module/version.c ]; then
+              python3 -c '
+          p = "kernel_workspace/common/kernel/module/version.c"
+          c = open(p).read()
+          c = c.replace("int check_version(", "int check_version_orig(")
+          c = c.replace("int check_modstruct_version(", "int check_modstruct_version_orig(")
+          c += """
+          int check_version(const struct load_info *info, const char *symname, struct module *mod, const s32 *crc)
+          {
+          	return 1;
+          }
+
+          int check_modstruct_version(const struct load_info *info, struct module *mod)
+          {
+          	return 1;
+          }
+          """
+          open(p, "w").write(c)
+          print(">>> Patched check_version & check_modstruct_version in kernel/module/version.c")
+          '
+            fi
           fi
           
       - name: Inject User Source Files
