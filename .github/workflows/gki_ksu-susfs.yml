@@ -465,7 +465,7 @@ jobs:
         run: |
           bash ./scripts/fix_susfs_rejections.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
-            echo ">>> Adapting SUSFS for Stock + APatch (auto-generating v2.x Universal sys_reboot dispatcher)..."
+            echo ">>> Adapting SUSFS for Stock + APatch (v2.x magic2=0x55555 sys_reboot dispatcher)..."
             find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
 
@@ -486,7 +486,8 @@ jobs:
 
           funcs = dict(re.findall(r"^(?:void|int)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)", susfs_c, re.MULTILINE))
           cmds = dict(re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)", susfs_def))
-          print(f">>> Found {len(funcs)} susfs_* functions and {len(cmds)} CMD_SUSFS_* macros")
+          print(">>> Matched functions:", list(funcs.keys()))
+          print(">>> Found CMD_SUSFS macros:", cmds)
 
           v2_aliases = {
               "CMD_SUSFS_ADD_SUS_PATH": "0x55550",
@@ -543,7 +544,7 @@ jobs:
           dispatcher_hook = """
               /* SUSFS_DOORBELL_HOOK */
           #ifdef CONFIG_KSU_SUSFS
-              if (magic1 == 0xdeadbeef && magic2 == 0xdeadbeef) {
+              if (magic1 == 0xdeadbeef && (magic2 == 0x55555 || magic2 == 0xdeadbeef)) {
                   if (cmd == 0x55555) {
                       unsigned int subcmd = 0;
                       if (arg && !copy_from_user(&subcmd, arg, sizeof(subcmd))) {
@@ -574,7 +575,7 @@ jobs:
                   exit(1)
               with open(reboot_c_path, "w") as f:
                   f.write(new_reboot_c)
-              print(f">>> SUCCESS: Injected Universal v2.x SUSFS dispatcher with {len(switch_cases)} command groups")
+              print(f">>> SUCCESS: Injected v2.x SUSFS dispatcher (magic2=0x55555) with {len(switch_cases)} command groups")
           '
           fi
 
