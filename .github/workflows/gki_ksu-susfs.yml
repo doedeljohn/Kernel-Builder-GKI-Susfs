@@ -555,22 +555,39 @@ jobs:
           chmod +x scripts/configure_kconfigs.sh
           ./scripts/configure_kconfigs.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ] && [ "${{ inputs.enable_ksu_susfs }}" == "true" ]; then
-            echo ">>> Configuring SUSFS Kconfig & creating KSU stub symbols for Stock + APatch..."
+            echo ">>> Configuring crash-safe SUSFS Kconfig & KSU stubs for Stock + APatch..."
             find kernel_workspace/common/fs/ -name "*Kconfig*" -type f -exec sed -i 's/depends on KSU\>/ /g' {} +
+
+            # 1. Nur die stabilen Kernfeatures in fs/Kconfig aktivieren (ohne kallsyms-Manipulation beim Boot)
             python3 -c '
           kcfg_path = "kernel_workspace/common/fs/Kconfig"
           kcfg = open(kcfg_path).read()
           if "config KSU_SUSFS\n" not in kcfg:
               block = "\nconfig KSU_SUSFS\n\tbool \"SUSFS\"\n\tdefault y\n"
-              for opt in ["SUS_PATH", "SUS_MOUNT", "SUS_KSTAT", "TRY_UMOUNT", "SPOOF_UNAME", "ENABLE_LOG", "HIDE_KSU_SUSFS_SYMBOLS", "SPOOF_CMDLINE_OR_BOOTCONFIG", "OPEN_REDIRECT", "SUS_MAP"]:
+              for opt in ["SUS_PATH", "SUS_MOUNT", "SUS_KSTAT", "TRY_UMOUNT", "SPOOF_UNAME", "ENABLE_LOG", "OPEN_REDIRECT", "SUS_MAP"]:
                   block += f"\nconfig KSU_SUSFS_{opt}\n\tbool \"{opt}\"\n\tdefault y\n"
+              for opt in ["HIDE_KSU_SUSFS_SYMBOLS", "SPOOF_CMDLINE_OR_BOOTCONFIG"]:
+                  block += f"\nconfig KSU_SUSFS_{opt}\n\tbool \"{opt}\"\n\tdefault n\n"
               idx = kcfg.rfind("endmenu")
               kcfg = (kcfg[:idx] + block + "\n" + kcfg[idx:]) if idx != -1 else (kcfg + block)
               open(kcfg_path, "w").write(kcfg)
-              print(">>> Added KSU_SUSFS Kconfig options with default y to fs/Kconfig")
+              print(">>> Added crash-safe KSU_SUSFS Kconfig options to fs/Kconfig")
           '
 
-            # Dummy-Stubs für alle KernelSU-Symbole anlegen, die vom SUSFS-Patch referenziert werden
+            # 2. KSU-Domain-Switch & SDCard-Monitor in fs/susfs.c für Stock/APatch entschärfen (verhindert Boot-Panic!)
+            python3 -c '
+          susfs_c_path = "kernel_workspace/common/fs/susfs.c"
+          c = open(susfs_c_path).read()
+          # susfs_start_sdcard_monitor_fn sofort beenden, da nur für KSU benötigt
+          c = c.replace("void susfs_start_sdcard_monitor_fn(void) {", "void susfs_start_sdcard_monitor_fn(void) {\n\treturn;", 1)
+          # susfs_switch_to_ksu_domain entschärfen
+          c = c.replace("void susfs_switch_to_ksu_domain(void) {", "void susfs_switch_to_ksu_domain(void) {\n\treturn;", 1)
+          c = c.replace("static void susfs_switch_to_ksu_domain(void) {", "static void susfs_switch_to_ksu_domain(void) {\n\treturn;", 1)
+          open(susfs_c_path, "w").write(c)
+          print(">>> Neutralized KSU-only domain switch & sdcard monitor in fs/susfs.c")
+          '
+
+            # 3. Crash-sichere Stubs mit gültigem init_cred statt NULL-Pointer
             cat << 'STUBEOF' > kernel_workspace/common/fs/ksu_stubs.c
           #include <linux/types.h>
           #include <linux/cred.h>
@@ -578,7 +595,7 @@ jobs:
           #include <linux/jump_label.h>
           #include <linux/input.h>
 
-          struct cred *ksu_cred = NULL;
+          struct cred *ksu_cred = &init_cred;
           u32 susfs_ksu_sid = 0;
           u32 susfs_priv_app_sid = 0;
           bool fake_status = false;
@@ -604,10 +621,11 @@ jobs:
           int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags) { return 0; }
           int ksu_handle_setuid(struct cred *new, const struct cred *old) { return 0; }
           void ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg) {}
+
           int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags) { return 0; }
           int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr) { return 0; }
           int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid) { return 0; }
-          void susfs_set_priority_uid_filter(void __user **user_info) {}          
+          void susfs_set_priority_uid_filter(void __user **user_info) {}
           STUBEOF
             sed -i 's/^[[:space:]]\{10\}//' kernel_workspace/common/fs/ksu_stubs.c
 
