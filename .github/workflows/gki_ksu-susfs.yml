@@ -466,7 +466,7 @@ jobs:
           bash ./scripts/fix_susfs_rejections.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
             echo ">>> Adapting SUSFS for Stock + APatch (unconditional v2.x sys_reboot dispatcher)..."
-            find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
+            find kernel_workspace/common/fs/ kernel_workspace/common/include/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU\>/#if 1/g; s/defined(CONFIG_KSU\>)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
 
             python3 -c '
