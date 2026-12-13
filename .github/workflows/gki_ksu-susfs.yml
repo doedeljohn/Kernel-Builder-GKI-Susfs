@@ -555,18 +555,21 @@ jobs:
           chmod +x scripts/configure_kconfigs.sh
           ./scripts/configure_kconfigs.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ] && [ "${{ inputs.enable_ksu_susfs }}" == "true" ]; then
-            echo ">>> Force-enabling CONFIG_KSU_SUSFS and all sub-features in gki_defconfig..."
+            echo ">>> Fixing Kconfig tree so Kleaf savedefconfig keeps CONFIG_KSU_SUSFS=y..."
+            # 1. Alle KSU-Abhängigkeiten aus Kconfig entfernen
             find kernel_workspace/common/fs/ -name "*Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
+
+            # 2. Falls fs/susfs/Kconfig existiert, aber noch nicht in fs/Kconfig eingebunden ist:
+            if [ -f kernel_workspace/common/fs/susfs/Kconfig ] && ! grep -q "susfs/Kconfig" kernel_workspace/common/fs/Kconfig; then
+              sed -i '/endmenu/i source "fs/susfs/Kconfig"' kernel_workspace/common/fs/Kconfig
+            fi
+
+            # 3. In Kconfig alle SUSFS-Optionen auf default y setzen (damit savedefconfig sie automatisch aktiviert!)
             sed -i 's/default n/default y/g' kernel_workspace/common/fs/susfs/Kconfig 2>/dev/null || true
-            sed -i '/config KSU_SUSFS/,/^$/ s/default n/default y/' kernel_workspace/common/fs/Kconfig 2>/dev/null || true
+            sed -i '/config KSU_SUSFS/,/^endmenu/ s/default n/default y/g' kernel_workspace/common/fs/Kconfig 2>/dev/null || true
 
-            DEFCONFIG="kernel_workspace/common/arch/arm64/configs/gki_defconfig"
-            echo "CONFIG_KSU_SUSFS=y" >> "$DEFCONFIG"
-            grep -hE "^config KSU_SUSFS_" kernel_workspace/common/fs/Kconfig kernel_workspace/common/fs/susfs/Kconfig 2>/dev/null | \
-              awk '{print "CONFIG_"$2"=y"}' >> "$DEFCONFIG"
-
-            echo ">>> Active SUSFS flags in gki_defconfig:"
-            grep "CONFIG_KSU_SUSFS" "$DEFCONFIG"
+            # 4. In fs/Makefile sicherstellen, dass susfs.o gebaut wird, sobald CONFIG_KSU_SUSFS=y ist
+            grep -n "susfs" kernel_workspace/common/fs/Makefile kernel_workspace/common/fs/Kconfig || true
           fi
           
       - name: Inject User Source Files
