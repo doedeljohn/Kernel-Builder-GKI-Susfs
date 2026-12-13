@@ -465,7 +465,7 @@ jobs:
         run: |
           bash ./scripts/fix_susfs_rejections.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
-            echo ">>> Adapting SUSFS for Stock + APatch (v2.x magic2=0x55555 sys_reboot dispatcher)..."
+            echo ">>> Adapting SUSFS for Stock + APatch (v2.x magic2=0xFAFAFAFA sys_reboot dispatcher)..."
             find kernel_workspace/common/fs/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU/#if 1/g; s/defined(CONFIG_KSU)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
 
@@ -486,37 +486,20 @@ jobs:
 
           funcs = dict(re.findall(r"^(?:void|int)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)", susfs_c, re.MULTILINE))
           cmds = dict(re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)", susfs_def))
-          print(">>> Matched functions:", list(funcs.keys()))
-          print(">>> Found CMD_SUSFS macros:", cmds)
-
-          v2_aliases = {
-              "CMD_SUSFS_ADD_SUS_PATH": "0x55550",
-              "CMD_SUSFS_ADD_SUS_MOUNT": "0x55560",
-              "CMD_SUSFS_ADD_SUS_KSTAT": "0x55570",
-              "CMD_SUSFS_UPDATE_SUS_KSTAT": "0x55571",
-              "CMD_SUSFS_ADD_SUS_KSTAT_STATICALLY": "0x55572",
-              "CMD_SUSFS_ADD_TRY_UMOUNT": "0x55580",
-              "CMD_SUSFS_SET_UNAME": "0x55590",
-              "CMD_SUSFS_ENABLE_LOG": "0x555a0",
-              "CMD_SUSFS_SET_BOOTCONFIG": "0x555b0",
-              "CMD_SUSFS_ADD_OPEN_REDIRECT": "0x555c0",
-              "CMD_SUSFS_SHOW_VERSION": "0x555e1",
-              "CMD_SUSFS_SHOW_ENABLED_FEATURES": "0x555e2",
-              "CMD_SUSFS_SHOW_VARIANT": "0x555e3",
-          }
 
           switch_cases = []
           extern_decls = []
           used_funcs = set()
-          used_vals = set(cmds.values())
 
           for cmd_name, cmd_val in cmds.items():
               suffix = cmd_name.replace("CMD_SUSFS_", "").lower()
-              alt_suffix = suffix.replace("show_", "set_show_")
+              alt1 = suffix.replace("show_", "set_show_")
+              alt2 = suffix.replace("show_", "get_")
               candidates = [
                   f"susfs_{suffix}",
                   f"susfs_set_{suffix}",
-                  f"susfs_{alt_suffix}",
+                  f"susfs_{alt1}",
+                  f"susfs_{alt2}",
               ]
               matched_fn = next((c for c in candidates if c in funcs), None)
               if matched_fn:
@@ -531,28 +514,14 @@ jobs:
                       call = f"{matched_fn}(arg);"
                   else:
                       call = f"{matched_fn}();"
-                  
-                  extra_case = ""
-                  alias_hex = v2_aliases.get(cmd_name)
-                  if alias_hex and alias_hex not in used_vals:
-                      extra_case = f"\n            case {alias_hex}:"
-                      used_vals.add(alias_hex)
-                  switch_cases.append(f"            case {cmd_name}:{extra_case}\n                {call}\n                return 0;")
+                  switch_cases.append(f"            case {cmd_name}:\n                {call}\n                return 0;")
 
           dispatcher_header = "\n/* SUSFS_DOORBELL_HDR */\n#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs.h>\n#include <linux/uaccess.h>\n" + "\n".join(extern_decls) + "\nstatic int susfs_dispatch_cmd(unsigned int subcmd, void __user *arg) {\n    switch (subcmd) {\n" + "\n".join(switch_cases) + "\n        default:\n            return -EINVAL;\n    }\n}\n#endif\n"
 
           dispatcher_hook = """
               /* SUSFS_DOORBELL_HOOK */
           #ifdef CONFIG_KSU_SUSFS
-              if (magic1 == 0xdeadbeef && (magic2 == 0x55555 || magic2 == 0xdeadbeef)) {
-                  if (cmd == 0x55555) {
-                      unsigned int subcmd = 0;
-                      if (arg && !copy_from_user(&subcmd, arg, sizeof(subcmd))) {
-                          if (susfs_dispatch_cmd(subcmd, arg) == 0)
-                              return 0;
-                      }
-                      return 0;
-                  }
+              if (magic1 == 0xdeadbeef && (magic2 == 0xFAFAFAFA || magic2 == 0x55555 || magic2 == 0xdeadbeef)) {
                   if (susfs_dispatch_cmd(cmd, arg) == 0)
                       return 0;
               }
@@ -575,7 +544,7 @@ jobs:
                   exit(1)
               with open(reboot_c_path, "w") as f:
                   f.write(new_reboot_c)
-              print(f">>> SUCCESS: Injected v2.x SUSFS dispatcher (magic2=0x55555) with {len(switch_cases)} command groups")
+              print(f">>> SUCCESS: Injected v2.x SUSFS dispatcher (magic2=0xFAFAFAFA) with {len(switch_cases)} commands")
           '
           fi
 
