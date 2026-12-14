@@ -555,6 +555,9 @@ jobs:
           chmod +x scripts/configure_kconfigs.sh
           ./scripts/configure_kconfigs.sh
           if [ "${{ inputs.root_manager }}" == "Stock" ] && [ "${{ inputs.enable_ksu_susfs }}" == "true" ]; then
+            echo ">>> Restoring Stock security/selinux/ so APatch SELinux hiding works identically to Stock..."
+            git -C kernel_workspace/common checkout -- security/selinux/
+
             echo ">>> Configuring crash-safe SUSFS Kconfig & KSU stubs for Stock + APatch..."
             find kernel_workspace/common/fs/ -name "*Kconfig*" -type f -exec sed -i 's/depends on KSU\>/ /g' {} +
 
@@ -574,7 +577,7 @@ jobs:
               print(">>> Added crash-safe KSU_SUSFS Kconfig options to fs/Kconfig")
           '
 
-            # 2. KSU-Domain-Switch & SDCard-Monitor in fs/susfs.c für Stock/APatch entschärfen (verhindert Boot-Panic!)
+            # 2. KSU-Domain-Switch & SDCard-Monitor in fs/susfs.c für Stock/APatch entschärfen
             python3 -c '
           susfs_c_path = "kernel_workspace/common/fs/susfs.c"
           c = open(susfs_c_path).read()
@@ -585,7 +588,7 @@ jobs:
           print(">>> Neutralized KSU-only domain switch & sdcard monitor in fs/susfs.c")
           '
 
-            # 3. Crash-sichere Stubs mit gültigem init_cred statt NULL-Pointer
+            # 3. Crash-sichere Stubs (ohne SELinux-Overrides)
             cat << 'STUBEOF' > kernel_workspace/common/fs/ksu_stubs.c
           #include <linux/types.h>
           #include <linux/cred.h>
@@ -595,20 +598,14 @@ jobs:
 
           extern struct cred init_cred;
           struct cred *ksu_cred = &init_cred;
-          u32 susfs_ksu_sid = 0;
-          u32 susfs_priv_app_sid = 0;
-          bool fake_status = false;
 
           DEFINE_STATIC_KEY_FALSE(ksu_is_input_hook_enabled);
           DEFINE_STATIC_KEY_FALSE(ksu_is_init_rc_hook_enabled);
           DEFINE_STATIC_KEY_FALSE(ksu_su_compat_enabled);
-          DEFINE_STATIC_KEY_FALSE(fake_status_initialize_key);
 
           void setup_selinux(const char *domain) {}
-          void initialize_fake_status(void) {}
           bool susfs_is_current_ksu_domain(void) { return false; }
           bool __ksu_is_allow_uid_for_current(uid_t uid) { return false; }
-          bool ksu_selinux_hide_running(void) { return false; }
 
           int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value) { return 0; }
           int ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr) { return 0; }
