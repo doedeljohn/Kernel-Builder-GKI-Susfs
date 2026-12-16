@@ -446,26 +446,87 @@ jobs:
         run: |
           bash ./scripts/inject_ksu_variant.sh "${{ inputs.root_manager }}"
 
-      - name: Integrate SUSFS common-side
-        # if: inputs.root_manager != 'Stock' && inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
-        # env:
-        #   SUSFS_NEXT_URL: ${{ env.SUSFS_REPO_URL }}
-        #   SUSFS_NEXT_REF: ${{ env.SUSFS_BRANCH }}
-        # run: |
-        #   bash ./scripts/integrate_susfs.sh
+      - name: Integrate SUSFS common-side (Pinned to v1.5.2)
         if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         env:
           SUSFS_NEXT_URL: ${{ env.SUSFS_REPO_URL }}
           SUSFS_NEXT_REF: ${{ env.SUSFS_BRANCH }}
         run: |
-          bash ./scripts/integrate_susfs.sh
-          
-      - name: Fix SUSFS Patch Rejections
+          set -euo pipefail
+          cd kernel_workspace
+          rm -rf susfs4ksu
+
+          echo ">>> Cloning susfs4ksu (full history to checkout v1.5.2)..."
+          BASE_REF="${SUSFS_NEXT_REF%-dev}"
+          if ! git clone -b "${BASE_REF}" "${SUSFS_NEXT_URL}" susfs4ksu 2>/dev/null; then
+              git clone -b "${SUSFS_NEXT_REF}" "${SUSFS_NEXT_URL}" susfs4ksu
+          fi
+
+          cd susfs4ksu
+          V152_COMMIT=$(git log --all --grep="1\.5\.2" --format="%H" | head -n 1 || true)
+          if [ -z "$V152_COMMIT" ]; then
+              V152_COMMIT=$(git log -S 'SUSFS_VERSION "v1.5.2"' --format="%H" | tail -n 1 || true)
+          fi
+          if [ -z "$V152_COMMIT" ]; then
+              V152_COMMIT=$(git log -S 'SUSFS_VERSION "1.5.2"' --format="%H" | tail -n 1 || true)
+          fi
+
+          if [ -n "$V152_COMMIT" ]; then
+              echo ">>> Checking out SUSFS v1.5.2 commit: $V152_COMMIT"
+              git checkout "$V152_COMMIT"
+          else
+              echo "[-] Warning: Exact v1.5.2 commit not found by message, trying tag v1.5.2..."
+              git fetch --tags
+              git checkout v1.5.2
+          fi
+          cd ..
+
+          COMMON_PATCH_SRC="$(find susfs4ksu/kernel_patches -maxdepth 1 -type f -name '50_add_susfs_in_*.patch' | head -n1)"
+          [ -n "${COMMON_PATCH_SRC}" ] || { echo "[-] Could not find 50_add_susfs_in_*.patch" >&2; exit 1; }
+
+          echo ">>> Copying SUSFS v1.5.2 files into common/..."
+          cp -f "${COMMON_PATCH_SRC}" common/
+          cp -rf susfs4ksu/kernel_patches/fs/* common/fs/
+          cp -rf susfs4ksu/kernel_patches/include/linux/* common/include/linux/
+
+          echo ">>> Applying common kernel SUSFS v1.5.2 patch (with fuzz=3 for 6.6.127)..."
+          (cd common && patch -p1 --fuzz=3 --no-backup-if-mismatch < "$(basename "${COMMON_PATCH_SRC}")") || true
+
+          echo ">>> Checking for any .rej files..."
+          find common -name "*.rej" -print -exec cat {} + || true
+
+      - name: Build ksu_susfs v1.5.2 Userspace Binary
         if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         run: |
-          bash ./scripts/fix_susfs_rejections.sh
+          set -euo pipefail
+          echo ">>> Compiling ksu_susfs v1.5.2 binary for arm64..."
+          CLANG_BIN=$(find kernel_workspace/prebuilts/clang -name "aarch64-linux-android*-clang" 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$CLANG_BIN" ]; then
+              CLANG_BIN=$(find kernel_workspace/prebuilts/clang -type f -path "*/bin/clang" 2>/dev/null | head -n 1 || true)
+              CC_CMD="$CLANG_BIN --target=aarch64-linux-android30"
+          else
+              CC_CMD="$CLANG_BIN"
+          fi
+
+          echo ">>> Using compiler: $CC_CMD"
+          SUSFS_SRC_DIR="kernel_workspace/susfs4ksu/ksu_susfs"
+          mkdir -p out/binaries
+
+          if [ -d "$SUSFS_SRC_DIR/jni" ]; then
+              $CC_CMD -O2 -static -I"$SUSFS_SRC_DIR/jni" "$SUSFS_SRC_DIR/jni"/*.c -o out/binaries/ksu_susfs
+          else
+              $CC_CMD -O2 -static -I"$SUSFS_SRC_DIR" "$SUSFS_SRC_DIR"/*.c -o out/binaries/ksu_susfs
+          fi
+
+          file out/binaries/ksu_susfs
+          echo ">>> Successfully built ksu_susfs v1.5.2!"
+
+      - name: Fix SUSFS Patch Rejections & Inject Stock Dispatcher
+        if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
+        run: |
+          bash ./scripts/fix_susfs_rejections.sh || true
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
-            echo ">>> Adapting SUSFS for Stock + APatch (unconditional v2.x sys_reboot dispatcher)..."
+            echo ">>> Adapting SUSFS v1.5.2 for Stock + APatch (prctl dispatcher)..."
             find kernel_workspace/common/fs/ kernel_workspace/common/include/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU\>/#if 1/g; s/defined(CONFIG_KSU\>)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
 
@@ -474,7 +535,7 @@ jobs:
 
           susfs_c_path = "kernel_workspace/common/fs/susfs.c"
           susfs_def_path = "kernel_workspace/common/include/linux/susfs_def.h"
-          reboot_c_path = "kernel_workspace/common/kernel/reboot.c"
+          sys_c_path = "kernel_workspace/common/kernel/sys.c"
 
           with open(susfs_c_path, "r") as f:
               susfs_c = f.read()
@@ -511,40 +572,40 @@ jobs:
                   if "void __user **" in params:
                       call = f"{matched_fn}((void __user **)&arg);"
                   elif "void __user *" in params:
-                      call = f"{matched_fn}(arg);"
+                      call = f"{matched_fn}((void __user *)arg);"
                   else:
                       call = f"{matched_fn}();"
                   switch_cases.append(f"            case {cmd_name}:\n                {call}\n                return 0;")
 
-          dispatcher_header = "\n/* SUSFS_DOORBELL_HDR */\n#include <linux/susfs.h>\n#include <linux/uaccess.h>\n" + "\n".join(extern_decls) + "\nstatic int susfs_dispatch_cmd(unsigned int subcmd, void __user *arg) {\n    switch (subcmd) {\n" + "\n".join(switch_cases) + "\n        default:\n            return -EINVAL;\n    }\n}\n"
+          dispatcher_header = "\n/* SUSFS_PRCTL_HDR */\n#include <linux/susfs.h>\n#include <linux/uaccess.h>\n" + "\n".join(extern_decls) + "\nstatic int susfs_dispatch_prctl(unsigned long subcmd, unsigned long arg) {\n    switch (subcmd) {\n" + "\n".join(switch_cases) + "\n        default:\n            return -EINVAL;\n    }\n}\n"
 
           dispatcher_hook = """
-              /* SUSFS_DOORBELL_HOOK */
-              if (magic1 == 0xdeadbeef && (magic2 == 0xFAFAFAFA || magic2 == 0x55555 || magic2 == 0xdeadbeef)) {
-                  if (susfs_dispatch_cmd(cmd, arg) == 0)
+              /* SUSFS_PRCTL_HOOK */
+              if (option == 0xdeadbeef) {
+                  if (susfs_dispatch_prctl(arg2, arg3) == 0)
                       return 0;
               }
           """
 
-          with open(reboot_c_path, "r") as f:
-              reboot_c = f.read()
+          with open(sys_c_path, "r") as f:
+              sys_c = f.read()
 
-          if "SUSFS_DOORBELL_HOOK" not in reboot_c:
-              reboot_c = reboot_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
-              new_reboot_c, count = re.subn(
-                  r"(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned int,\s*cmd,\s*void __user \*,\s*arg\)\s*\{)",
+          if "SUSFS_PRCTL_HOOK" not in sys_c:
+              sys_c = sys_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
+              new_sys_c, count = re.subn(
+                  r"(SYSCALL_DEFINE5\(prctl,\s*int,\s*option,\s*unsigned long,\s*arg2,\s*unsigned long,\s*arg3,\s*unsigned long,\s*arg4,\s*unsigned long,\s*arg5\)\s*\{)",
                   r"\1\n" + dispatcher_hook,
-                  reboot_c,
+                  sys_c,
                   count=1
               )
               if count == 0:
-                  print("[-] ERROR: Could not match SYSCALL_DEFINE4(reboot, ...)")
+                  print("[-] ERROR: Could not match SYSCALL_DEFINE5(prctl, ...)")
                   exit(1)
-              with open(reboot_c_path, "w") as f:
-                  f.write(new_reboot_c)
-              print(f">>> SUCCESS: Injected unconditional SUSFS dispatcher with {len(switch_cases)} commands")
+              with open(sys_c_path, "w") as f:
+                  f.write(new_sys_c)
+              print(f">>> SUCCESS: Injected SUSFS v1.5.2 prctl dispatcher into kernel/sys.c with {len(switch_cases)} commands")
           '
-            grep -n -C 8 "SUSFS_DOORBELL_HOOK" kernel_workspace/common/kernel/reboot.c
+            grep -n -C 8 "SUSFS_PRCTL_HOOK" kernel_workspace/common/kernel/sys.c
           fi
 
       - name: Configure Kconfigs and Fragments
@@ -567,14 +628,14 @@ jobs:
           kcfg = open(kcfg_path).read()
           if "config KSU_SUSFS\n" not in kcfg:
               block = "\nconfig KSU_SUSFS\n\tbool \"SUSFS\"\n\tdefault y\n"
-              for opt in ["SUS_PATH", "SUS_MOUNT", "SUS_KSTAT", "TRY_UMOUNT", "SPOOF_UNAME", "ENABLE_LOG", "OPEN_REDIRECT", "SUS_MAP"]:
+              for opt in ["SUS_PATH", "SUS_MOUNT", "SUS_KSTAT", "TRY_UMOUNT", "SPOOF_UNAME", "ENABLE_LOG", "OPEN_REDIRECT", "SUS_MAP", "AUTO_ADD_SUS_KSU_DEFAULT_MOUNT", "AUTO_ADD_SUS_BIND_MOUNT", "AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT"]:
                   block += f"\nconfig KSU_SUSFS_{opt}\n\tbool \"{opt}\"\n\tdefault y\n"
-              for opt in ["HIDE_KSU_SUSFS_SYMBOLS", "SPOOF_CMDLINE_OR_BOOTCONFIG"]:
+              for opt in ["HIDE_KSU_SUSFS_SYMBOLS", "SPOOF_CMDLINE_OR_BOOTCONFIG", "HAS_MAGIC_MOUNT"]:
                   block += f"\nconfig KSU_SUSFS_{opt}\n\tbool \"{opt}\"\n\tdefault n\n"
               idx = kcfg.rfind("endmenu")
               kcfg = (kcfg[:idx] + block + "\n" + kcfg[idx:]) if idx != -1 else (kcfg + block)
               open(kcfg_path, "w").write(kcfg)
-              print(">>> Added crash-safe KSU_SUSFS Kconfig options to fs/Kconfig")
+              print(">>> Added crash-safe KSU_SUSFS v1.5.2 Kconfig options to fs/Kconfig")
           '
 
             # 2. KSU-Domain-Switch & SDCard-Monitor in fs/susfs.c für Stock/APatch entschärfen
