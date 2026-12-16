@@ -580,6 +580,26 @@ jobs:
               f.write(namei_diff)
           '
           (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/namei_v152.patch)
+          cat << 'EOF' >> kernel_workspace/common/include/linux/susfs.h
+
+          /* Compat defines for 6.6.127 namei.c transplant */
+          #ifndef ND_STATE_LOOKUP_LAST
+          #define ND_STATE_LOOKUP_LAST 32
+          #endif
+          #ifndef ND_STATE_OPEN_LAST
+          #define ND_STATE_OPEN_LAST 64
+          #endif
+          #ifndef ND_FLAGS_LOOKUP_LAST
+          #define ND_FLAGS_LOOKUP_LAST 16
+          #endif
+          #ifndef SUSFS_IS_INODE_OPEN_REDIRECT
+          #define SUSFS_IS_INODE_OPEN_REDIRECT(inode) (unlikely((inode)->i_state & 33554432))
+          #endif
+          #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
+          #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
+          #endif
+          EOF
+          
           rm -f /tmp/susfs_latest.patch /tmp/namei_v152.patch
 
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
