@@ -863,6 +863,9 @@ jobs:
       - name: Prepare Final Artifacts
         run: |
           mkdir -p out/final
+          if [ -f out/binaries/ksu_susfs ]; then
+            cp -f out/binaries/ksu_susfs out/final/ksu_susfs
+          fi          
           echo -e "MANIFEST_URL=${MANIFEST_URL}\nMANIFEST_BRANCH=${MANIFEST_BRANCH}\nOTA_URL=${OTA_URL}\nTIMESTAMP=$(date -u '+%Y-%m-%d %H:%M:%S UTC')" > out/final/repack_metadata.txt
 
           # Sanitize inputs.build_name: replace spaces and slashes with underscores
