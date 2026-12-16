@@ -524,6 +524,45 @@ jobs:
         if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         run: |
           bash ./scripts/fix_susfs_rejections.sh || true
+
+          # 1. fs/Makefile sauber reparieren (Hunk #1 mit fuzz=3 hatte ihn in Zeile 20 zerrissen)
+          git -C kernel_workspace/common checkout -- fs/Makefile
+          echo "obj-y += susfs.o" >> kernel_workspace/common/fs/Makefile
+          echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
+          rm -f kernel_workspace/common/mm/rmap.c.rej
+
+          # 2. Fehlenden Hunk #10 (may_create) in fs/namei.c sauber nachziehen
+          if [ -f kernel_workspace/common/fs/namei.c.rej ]; then
+            python3 -c '
+          p = "kernel_workspace/common/fs/namei.c"
+          c = open(p).read()
+          target = "static inline int may_create(struct inode *dir, struct dentry *child)\n{"
+          replacement = """static inline int may_create(struct inode *dir, struct dentry *child)
+          {
+          #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+          \tint error;
+          #endif"""
+          if target in c and "CONFIG_KSU_SUSFS_SUS_PATH" not in c.split(target)[1][:400]:
+              c = c.replace(target, replacement, 1)
+              old_check = "\tif (child->d_inode)\n\t\treturn -EEXIST;"
+              new_check = """#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+          \tif (child->d_inode && unlikely(child->d_inode->i_state & 16777216) && likely(current_cred()->user->android_kabi_reserved2 & 16777216)) {
+          \t\terror = inode_permission(dir, MAY_WRITE | MAY_EXEC);
+          \t\tif (error) {
+          \t\t\treturn error;
+          \t\t}
+          \t\treturn -ENOENT;
+          \t}
+          #endif
+          \tif (child->d_inode)
+          \t\treturn -EEXIST;"""
+              c = c.replace(old_check, new_check, 1)
+              open(p, "w").write(c)
+              print(">>> Fixed may_create hunk in fs/namei.c")
+          '
+            rm -f kernel_workspace/common/fs/namei.c.rej
+          fi
+
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
             echo ">>> Adapting SUSFS v1.5.2 for Stock + APatch (prctl dispatcher)..."
             find kernel_workspace/common/fs/ kernel_workspace/common/include/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU\>/#if 1/g; s/defined(CONFIG_KSU\>)/1/g' {} +
