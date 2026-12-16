@@ -549,6 +549,7 @@ jobs:
               exit(1)
 
           # v2.x Macros/Helpers in v1.5.2-kompatible Checks umwandeln
+          namei_diff = namei_diff.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
           namei_diff = namei_diff.replace("INODE_STATE_SUS_PATH", "16777216")
           namei_diff = namei_diff.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
           namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
