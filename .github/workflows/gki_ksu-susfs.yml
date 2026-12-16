@@ -549,7 +549,25 @@ jobs:
               exit(1)
 
           # v2.x Macros/Helpers in v1.5.2-kompatible Checks umwandeln
+          # v2.x Macros/Helpers in v1.5.2-kompatible Checks umwandeln
           namei_diff = namei_diff.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
+          compat_defines = """#include <linux/susfs.h>
+          #ifndef ND_STATE_LOOKUP_LAST
+          #define ND_STATE_LOOKUP_LAST 32
+          #endif
+          #ifndef ND_STATE_OPEN_LAST
+          #define ND_STATE_OPEN_LAST 64
+          #endif
+          #ifndef ND_FLAGS_LOOKUP_LAST
+          #define ND_FLAGS_LOOKUP_LAST 16
+          #endif
+          #ifndef SUSFS_IS_INODE_OPEN_REDIRECT
+          #define SUSFS_IS_INODE_OPEN_REDIRECT(inode) (unlikely((inode)->i_state & 33554432))
+          #endif
+          #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
+          #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
+          #endif"""
+          namei_diff = namei_diff.replace("#include <linux/susfs.h>", compat_defines, 1)
           namei_diff = namei_diff.replace("INODE_STATE_SUS_PATH", "16777216")
           namei_diff = namei_diff.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
           namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
