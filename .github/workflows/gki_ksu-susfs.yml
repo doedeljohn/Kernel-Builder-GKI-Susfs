@@ -499,25 +499,21 @@ jobs:
         if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         run: |
           set -euo pipefail
-          echo ">>> Compiling ksu_susfs v1.5.2 binary for arm64..."
-          CLANG_BIN=$(find kernel_workspace/prebuilts/clang -name "aarch64-linux-android*-clang" 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "$CLANG_BIN" ]; then
-              CLANG_BIN=$(find kernel_workspace/prebuilts/clang -type f -path "*/bin/clang" 2>/dev/null | head -n 1 || true)
-              CC_CMD="$CLANG_BIN --target=aarch64-linux-android30"
-          else
-              CC_CMD="$CLANG_BIN"
-          fi
+          echo ">>> Installing aarch64 static cross-compiler..."
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
 
-          echo ">>> Using compiler: $CC_CMD"
+          echo ">>> Compiling ksu_susfs v1.5.2 binary for arm64..."
           SUSFS_SRC_DIR="kernel_workspace/susfs4ksu/ksu_susfs"
           mkdir -p out/binaries
 
           if [ -d "$SUSFS_SRC_DIR/jni" ]; then
-              $CC_CMD -O2 -static -I"$SUSFS_SRC_DIR/jni" "$SUSFS_SRC_DIR/jni"/*.c -o out/binaries/ksu_susfs
+              aarch64-linux-gnu-gcc -O2 -static -I"$SUSFS_SRC_DIR/jni" "$SUSFS_SRC_DIR/jni"/*.c -o out/binaries/ksu_susfs
           else
-              $CC_CMD -O2 -static -I"$SUSFS_SRC_DIR" "$SUSFS_SRC_DIR"/*.c -o out/binaries/ksu_susfs
+              aarch64-linux-gnu-gcc -O2 -static -I"$SUSFS_SRC_DIR" "$SUSFS_SRC_DIR"/*.c -o out/binaries/ksu_susfs
           fi
 
+          aarch64-linux-gnu-strip out/binaries/ksu_susfs
           file out/binaries/ksu_susfs
           echo ">>> Successfully built ksu_susfs v1.5.2!"
 
