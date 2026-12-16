@@ -525,43 +525,43 @@ jobs:
         run: |
           bash ./scripts/fix_susfs_rejections.sh || true
 
-          # 1. fs/Makefile sauber reparieren (Hunk #1 mit fuzz=3 hatte ihn in Zeile 20 zerrissen)
+          # 1. fs/Makefile sauber reparieren
           git -C kernel_workspace/common checkout -- fs/Makefile
           echo "obj-y += susfs.o" >> kernel_workspace/common/fs/Makefile
           echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
-          rm -f kernel_workspace/common/mm/rmap.c.rej
+          rm -f kernel_workspace/common/mm/rmap.c.rej kernel_workspace/common/fs/namei.c.rej
 
-          # 2. Fehlenden Hunk #10 (may_create) in fs/namei.c sauber nachziehen
-          if [ -f kernel_workspace/common/fs/namei.c.rej ]; then
-            python3 -c '
-          p = "kernel_workspace/common/fs/namei.c"
-          c = open(p).read()
-          target = "static inline int may_create(struct inode *dir, struct dentry *child)\n{"
-          replacement = """static inline int may_create(struct inode *dir, struct dentry *child)
-          {
-          #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-          \tint error;
-          #endif"""
-          if target in c and "CONFIG_KSU_SUSFS_SUS_PATH" not in c.split(target)[1][:400]:
-              c = c.replace(target, replacement, 1)
-              old_check = "\tif (child->d_inode)\n\t\treturn -EEXIST;"
-              new_check = """#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-          \tif (child->d_inode && unlikely(child->d_inode->i_state & 16777216) && likely(current_cred()->user->android_kabi_reserved2 & 16777216)) {
-          \t\terror = inode_permission(dir, MAY_WRITE | MAY_EXEC);
-          \t\tif (error) {
-          \t\t\treturn error;
-          \t\t}
-          \t\treturn -ENOENT;
-          \t}
-          #endif
-          \tif (child->d_inode)
-          \t\treturn -EEXIST;"""
-              c = c.replace(old_check, new_check, 1)
-              open(p, "w").write(c)
-              print(">>> Fixed may_create hunk in fs/namei.c")
+          # 2. fs/namei.c auf Stock zurücksetzen und den modernen 6.6.127-kompatiblen namei.c-Patch (angepasst auf v1.5.2) anwenden
+          echo ">>> Transplanting 6.6.127-compatible fs/namei.c hunks for SUSFS v1.5.2..."
+          git -C kernel_workspace/common checkout -- fs/namei.c
+          git -C kernel_workspace/susfs4ksu show origin/gki-android15-6.6:kernel_patches/50_add_susfs_in_gki-android15-6.6.patch > /tmp/susfs_latest.patch 2>/dev/null || \
+          git -C kernel_workspace/susfs4ksu show origin/gki-android15-6.6-dev:kernel_patches/50_add_susfs_in_gki-android15-6.6.patch > /tmp/susfs_latest.patch
+
+          python3 -c '
+          with open("/tmp/susfs_latest.patch") as f:
+              text = f.read()
+
+          # Nur den diff-Block für fs/namei.c herausschneiden
+          parts = text.split("diff --git ")
+          namei_diff = next(("diff --git " + p for p in parts if p.startswith("a/fs/namei.c ")), "")
+          if not namei_diff:
+              print("[-] Could not extract fs/namei.c diff from latest patch")
+              exit(1)
+
+          # v2.x Macros/Helpers in v1.5.2-kompatible Checks umwandeln
+          namei_diff = namei_diff.replace("INODE_STATE_SUS_PATH", "16777216")
+          namei_diff = namei_diff.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dentry->d_inode)", "unlikely(dentry->d_inode->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(child->d_inode)", "unlikely(child->d_inode->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(inode)", "unlikely(inode->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(path->dentry->d_inode)", "unlikely(path->dentry->d_inode->i_state & 16777216)")
+
+          with open("/tmp/namei_v152.patch", "w") as f:
+              f.write(namei_diff)
           '
-            rm -f kernel_workspace/common/fs/namei.c.rej
-          fi
+          (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/namei_v152.patch)
+          rm -f /tmp/susfs_latest.patch /tmp/namei_v152.patch
 
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
             echo ">>> Adapting SUSFS v1.5.2 for Stock + APatch (prctl dispatcher)..."
