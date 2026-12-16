@@ -499,21 +499,21 @@ jobs:
         if: inputs.enable_ksu_susfs == true && inputs.build_channel != 'main'
         run: |
           set -euo pipefail
-          echo ">>> Installing aarch64 static cross-compiler..."
-          sudo apt-get update -qq
-          sudo apt-get install -qq -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          echo ">>> Downloading Android NDK for ksu_susfs..."
+          curl -fsSL "https://google.com" -o /tmp/ndk.zip
+          unzip -q /tmp/ndk.zip -d /tmp/ndk
+          rm -f /tmp/ndk.zip
 
-          echo ">>> Compiling ksu_susfs v1.5.2 binary for arm64..."
-          SUSFS_SRC_DIR="kernel_workspace/susfs4ksu/ksu_susfs"
+          NDK_BUILD=$(find /tmp/ndk -maxdepth 2 -name "ndk-build" | head -n 1)
+          SUSFS_SRC_DIR="$(pwd)/kernel_workspace/susfs4ksu/ksu_susfs"
+
+          echo ">>> Compiling ksu_susfs v1.5.2 with ndk-build..."
+          "$NDK_BUILD" -C "$SUSFS_SRC_DIR/jni" APP_ABI=arm64-v8a APP_PLATFORM=android-30 NDK_PROJECT_PATH="$SUSFS_SRC_DIR" APP_BUILD_SCRIPT="$SUSFS_SRC_DIR/jni/Android.mk"
+
           mkdir -p out/binaries
+          cp -f "$SUSFS_SRC_DIR/libs/arm64-v8a/ksu_susfs" out/binaries/ksu_susfs
+          rm -rf /tmp/ndk
 
-          if [ -d "$SUSFS_SRC_DIR/jni" ]; then
-              aarch64-linux-gnu-gcc -O2 -static -I"$SUSFS_SRC_DIR/jni" "$SUSFS_SRC_DIR/jni"/*.c -o out/binaries/ksu_susfs
-          else
-              aarch64-linux-gnu-gcc -O2 -static -I"$SUSFS_SRC_DIR" "$SUSFS_SRC_DIR"/*.c -o out/binaries/ksu_susfs
-          fi
-
-          aarch64-linux-gnu-strip out/binaries/ksu_susfs
           file out/binaries/ksu_susfs
           echo ">>> Successfully built ksu_susfs v1.5.2!"
 
