@@ -686,9 +686,9 @@ jobs:
           STUBEOF
             sed -i 's/^[[:space:]]\{10\}//' kernel_workspace/common/fs/ksu_stubs.c
 
-            sed -i 's/obj-\$(CONFIG_KSU_SUSFS)/obj-y/g' kernel_workspace/common/fs/Makefile
-            grep -q "susfs.o" kernel_workspace/common/fs/Makefile || echo "obj-y += susfs.o" >> kernel_workspace/common/fs/Makefile
-            grep -q "ksu_stubs.o" kernel_workspace/common/fs/Makefile || echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
+            git -C kernel_workspace/common checkout -- fs/Makefile
+            echo "obj-y += susfs.o" >> kernel_workspace/common/fs/Makefile
+            echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
 
             # 4. KMI/CRC-Prüfung (check_version + check_modstruct_version) für Stock vendor_dlkm-Module entschärfen
             if [ -f kernel_workspace/common/kernel/module/version.c ]; then
