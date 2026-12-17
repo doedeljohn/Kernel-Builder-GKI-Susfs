@@ -762,6 +762,14 @@ jobs:
           int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid) { return 0; }
           void susfs_set_priority_uid_filter(void __user **user_info) {}
           void susfs_set_cmdline_or_bootconfig(void __user **user_info) {}
+          #include <linux/dcache.h>
+          DEFINE_STATIC_KEY_TRUE(susfs_is_sdcard_android_data_not_decrypted);
+          void try_umount(const char *mnt, bool check_mnt, int flags) {}
+          void susfs_fake_qstr_name(struct qstr *dest, struct qstr *src) { if (dest && src) *dest = *src; }
+          int susfs_open_redirect_spoof_do_sys_openat(int dfd, struct filename **filename, int flags, umode_t mode) { return 0; }
+          int susfs_open_redirect_spoof_vfs_readlink(struct inode *inode, char __user *buffer, int buflen) { return 0; }
+          int susfs_sus_su(void __user *user_info) { return 0; }
+          int susfs_set_proc_cmdline(char __user *user_fake_proc_cmdline) { return 0; }
           STUBEOF
             sed -i 's/^[[:space:]]\{10\}//' kernel_workspace/common/fs/ksu_stubs.c
 
