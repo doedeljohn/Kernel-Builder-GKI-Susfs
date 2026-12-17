@@ -531,9 +531,9 @@ jobs:
           echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
           rm -f kernel_workspace/common/mm/rmap.c.rej kernel_workspace/common/fs/namei.c.rej
 
-          # 2. fs/namei.c und fs/namespace.c auf Stock zurücksetzen und den 6.6.127-kompatiblen Patch (angepasst auf v1.5.2) anwenden
-          echo ">>> Transplanting 6.6.127-compatible fs/namei.c & fs/namespace.c hunks for SUSFS v1.5.2..."
-          git -C kernel_workspace/common checkout -- fs/namei.c fs/namespace.c
+          # 2. NUR fs/namei.c aus dem 6.6.127-Patch transplantieren (fs/namespace.c bleibt original v1.5.2!)
+          echo ">>> Transplanting 6.6.127-compatible fs/namei.c hunks for SUSFS v1.5.2..."
+          git -C kernel_workspace/common checkout -- fs/namei.c
           git -C kernel_workspace/susfs4ksu show origin/gki-android15-6.6:kernel_patches/50_add_susfs_in_gki-android15-6.6.patch > /tmp/susfs_latest.patch 2>/dev/null || \
           git -C kernel_workspace/susfs4ksu show origin/gki-android15-6.6-dev:kernel_patches/50_add_susfs_in_gki-android15-6.6.patch > /tmp/susfs_latest.patch
 
@@ -542,31 +542,45 @@ jobs:
               text = f.read()
 
           parts = text.split("diff --git ")
-          selected_diffs = "".join(
-              "diff --git " + p for p in parts
-              if p.startswith("a/fs/namei.c ") or p.startswith("a/fs/namespace.c ")
-          )
-          if not selected_diffs:
-              print("[-] Could not extract fs/namei.c or fs/namespace.c diff from latest patch")
+          namei_diff = next(("diff --git " + p for p in parts if p.startswith("a/fs/namei.c ")), "")
+          if not namei_diff:
+              print("[-] Could not extract fs/namei.c diff from latest patch")
               exit(1)
 
-          selected_diffs = selected_diffs.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
-          selected_diffs = selected_diffs.replace("INODE_STATE_SUS_PATH", "16777216")
-          selected_diffs = selected_diffs.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
-          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
-          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(dentry->d_inode)", "unlikely(dentry->d_inode->i_state & 16777216)")
-          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(child->d_inode)", "unlikely(child->d_inode->i_state & 16777216)")
-          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(inode)", "unlikely(inode->i_state & 16777216)")
-          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(path->dentry->d_inode)", "unlikely(path->dentry->d_inode->i_state & 16777216)")
+          namei_diff = namei_diff.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
+          namei_diff = namei_diff.replace("INODE_STATE_SUS_PATH", "16777216")
+          namei_diff = namei_diff.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dentry->d_inode)", "unlikely(dentry->d_inode->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(child->d_inode)", "unlikely(child->d_inode->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(inode)", "unlikely(inode->i_state & 16777216)")
+          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(path->dentry->d_inode)", "unlikely(path->dentry->d_inode->i_state & 16777216)")
 
-          with open("/tmp/fs_v152.patch", "w") as f:
-              f.write(selected_diffs)
+          with open("/tmp/namei_v152.patch", "w") as f:
+              f.write(namei_diff)
           '
-          (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/fs_v152.patch)
+          (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/namei_v152.patch)
+
+          # 3. Originalen v1.5.2 fs/namespace.c Patch für 6.6.127 bereinigen (ohne v2.x Mount-ID-Zwang!)
+          python3 -c '
+          p = "kernel_workspace/common/fs/namespace.c"
+          c = open(p).read()
+          c = c.replace("!(flag & CL_SUSFS_COPY_MNT_NS)", "!(flags & CL_SUSFS_COPY_MNT_NS)")
+          c = c.replace("if (!retval && (!(flags & (MS_REMOUNT", "if (!ret && (!(flags & (MS_REMOUNT")
+          c = c.replace("susfs_auto_add_sus_ksu_default_mount(dir_name);", "susfs_auto_add_sus_ksu_default_mount(dev_name);")
+          fn_marker = "void susfs_run_try_umount_for_current_mnt_ns(void)"
+          if fn_marker in c:
+              idx = c.index(fn_marker)
+              end_idx = c.index("\n}\n", idx) + 3
+              fn_block = c[idx:end_idx]
+              c = c[:idx] + c[end_idx:] + "\n" + fn_block
+          open(p, "w").write(c)
+          print(">>> Fixed original v1.5.2 fs/namespace.c hunks for 6.6.127")
+          '
 
           cat << 'EOF' >> kernel_workspace/common/include/linux/susfs.h
 
-          /* Compat defines for 6.6.127 namei.c & namespace.c transplant */
+          /* Compat defines for 6.6.127 namei.c transplant */
           #ifndef ND_STATE_LOOKUP_LAST
           #define ND_STATE_LOOKUP_LAST 32
           #endif
@@ -582,15 +596,6 @@ jobs:
           #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
           #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
           #endif
-          #ifndef VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT
-          #define VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT 0x10000000
-          #endif
-          #ifndef DEFAULT_KSU_MNT_ID
-          #define DEFAULT_KSU_MNT_ID 500000
-          #endif
-          #ifndef DEFAULT_KSU_MNT_GROUP_ID
-          #define DEFAULT_KSU_MNT_GROUP_ID 5000
-          #endif
           EOF
 
           # Sicherstellen, dass susfs.h in fs/readdir.c eingebunden ist
@@ -599,15 +604,12 @@ jobs:
           # Formatstring-Typ für spoofed_size in fs/susfs.c korrigieren (%u -> %lld)
           sed -i "s/spoofed_size: '%u'/spoofed_size: '%lld'/g" kernel_workspace/common/fs/susfs.c
 
-          rm -f /tmp/susfs_latest.patch /tmp/fs_v152.patch
+          rm -f /tmp/susfs_latest.patch /tmp/namei_v152.patch
 
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
             echo ">>> Adapting SUSFS v1.5.2 for Stock + APatch (exact prctl dispatcher from main.c & susfs.c)..."
             find kernel_workspace/common/fs/ kernel_workspace/common/include/ -name "*susfs*" -type f -exec sed -i 's/#ifdef CONFIG_KSU\>/#if 1/g; s/defined(CONFIG_KSU\>)/1/g' {} +
             find kernel_workspace/common/fs/ -name "Kconfig*" -type f -exec sed -i 's/depends on KSU//g' {} +
-
-            # Zeige kurz, wie ksu_susfs main.c prctl aufruft
-            grep -n -C 3 "prctl(" kernel_workspace/susfs4ksu/ksu_susfs/jni/main.c || true
 
             python3 -c '
           import os, re
@@ -615,18 +617,14 @@ jobs:
           susfs_c_path = "kernel_workspace/common/fs/susfs.c"
           susfs_h_path = "kernel_workspace/common/include/linux/susfs.h"
           sys_c_path = "kernel_workspace/common/kernel/sys.c"
-          main_c_path = "kernel_workspace/susfs4ksu/ksu_susfs/jni/main.c"
 
           with open(susfs_c_path, "r") as f:
               susfs_c = f.read()
           with open(susfs_h_path, "r") as f:
               susfs_h = f.read()
 
-          # Alle Funktionsdefinitionen in susfs.c und Deklarationen in susfs.h erfassen
           func_defs = re.findall(r"^(?:void|int|bool)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)", susfs_c + "\n" + susfs_h, re.MULTILINE)
           funcs = {name: params.strip() for name, params in func_defs}
-
-          # Alle CMD_SUSFS_* Konstanten aus susfs.h erfassen
           cmds = dict(re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)", susfs_h))
 
           switch_cases = []
@@ -635,7 +633,6 @@ jobs:
 
           for cmd_name, cmd_val in cmds.items():
               core = cmd_name.replace("CMD_SUSFS_", "").lower()
-              # Flexibles Matching: exakt, mit set_/get_ oder Teilstring-Match (z. B. add_sus_mount -> susfs_add_sus_mount / susfs_add_sus_mount_fn)
               exact_candidates = [
                   f"susfs_{core}",
                   f"susfs_set_{core}",
@@ -650,7 +647,6 @@ jobs:
               if matched_fn:
                   params = funcs[matched_fn]
                   if matched_fn not in used_funcs:
-                      # Rückgabetyp aus susfs.c/h ermitteln
                       m_ret = re.search(rf"^(void|int|bool)\s+{re.escape(matched_fn)}\s*\(", susfs_c + "\n" + susfs_h, re.MULTILINE)
                       ret_type = m_ret.group(1) if m_ret else "int"
                       extern_decls.append(f"extern {ret_type} {matched_fn}({params});")
@@ -663,51 +659,39 @@ jobs:
                   else:
                       call = f"{matched_fn}();"
 
-                  switch_cases.append(f"        case {cmd_name}: /* {cmd_val} */\n            {call}\n            break;")
+                  switch_cases.append(f"        case {cmd_name}:\n            {call}\n            break;")
                   print(f"  [MAP] {cmd_name} ({cmd_val}) -> {matched_fn}({params})")
-              else:
-                  print(f"  [WARN] No handler matched for {cmd_name} ({cmd_val})")
 
-          # Prüfen, ob main.c prctl(0xdeadbeef, 0xdeadbeef, cmd, arg, &err) oder prctl(0xdeadbeef, cmd, arg, ...) nutzt
-          main_c = open(main_c_path).read() if os.path.exists(main_c_path) else ""
-          uses_double_deadbeef = bool(re.search(r"prctl\s*\(\s*0xdeadbeef\s*,\s*0xdeadbeef", main_c))
-          print(f">>> main.c uses double 0xdeadbeef signature: {uses_double_deadbeef}")
+          dispatcher_header = (
+              "\n/* SUSFS_PRCTL_HDR */\n"
+              "#include <linux/susfs.h>\n"
+              "#include <linux/uaccess.h>\n"
+              "struct st_sus_su;\n"
+              + "\n".join(extern_decls)
+              + "\nstatic int susfs_dispatch_prctl(unsigned long subcmd, unsigned long user_arg, unsigned long err_ptr) {\n"
+              "    int err = 0;\n"
+              "    switch (subcmd) {\n"
+              + "\n".join(switch_cases)
+              + "\n        default:\n"
+              "            return -EINVAL;\n"
+              "    }\n"
+              "    if (err_ptr && copy_to_user((void __user *)err_ptr, &err, sizeof(err))) {}\n"
+              "    return 0;\n"
+              "}\n"
+          )
 
-          dispatcher_header = """
-          /* SUSFS_PRCTL_HDR */
-          #include <linux/susfs.h>
-          #include <linux/uaccess.h>
-          struct st_sus_su;
-          """ + "\n".join(extern_decls) + """
-          static int susfs_dispatch_prctl(unsigned long subcmd, unsigned long user_arg, unsigned long err_ptr) {
-              int err = 0;
-              switch (subcmd) {
-          """ + "\n".join(switch_cases) + """
-                  default:
-                      return -EINVAL;
-              }
-              if (err_ptr && copy_to_user((void __user *)err_ptr, &err, sizeof(err))) {
-                  /* ignore if err_ptr is not a valid pointer */
-              }
-              return 0;
-          }
-          """
-
-          # Beide Varianten unterstützen:
-          # Variante A (KernelSU/SUSFS 1.5.2 Standard): prctl(0xdeadbeef, 0xdeadbeef, CMD, user_arg, &err)
-          # Variante B: prctl(0xdeadbeef, CMD, user_arg, &err, 0)
-          dispatcher_hook = """
-              /* SUSFS_PRCTL_HOOK */
-              if (option == 0xdeadbeef) {
-                  if (arg2 == 0xdeadbeef) {
-                      if (susfs_dispatch_prctl(arg3, arg4, arg5) == 0)
-                          return 0;
-                  } else {
-                      if (susfs_dispatch_prctl(arg2, arg3, arg5) == 0)
-                          return 0;
-                  }
-              }
-          """
+          dispatcher_hook = (
+              "\n    /* SUSFS_PRCTL_HOOK */\n"
+              "    if (option == 0xdeadbeef) {\n"
+              "        if (arg2 == 0xdeadbeef) {\n"
+              "            if (susfs_dispatch_prctl(arg3, arg4, arg5) == 0)\n"
+              "                return 0;\n"
+              "        } else {\n"
+              "            if (susfs_dispatch_prctl(arg2, arg3, arg5) == 0)\n"
+              "                return 0;\n"
+              "        }\n"
+              "    }\n"
+          )
 
           with open(sys_c_path, "r") as f:
               sys_c = f.read()
