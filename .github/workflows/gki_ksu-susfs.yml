@@ -580,7 +580,7 @@ jobs:
               fn_block = c[idx:end_idx]
               c = c[:idx] + c[end_idx:] + "\n" + fn_block
 
-          c = "extern void susfs_try_umount_all(uid_t uid);\n" + c
+          c = "extern void susfs_try_umount_all(unsigned int uid);\n" + c
           open(p, "w").write(c)
           print(">>> Cleaned fs/namespace.c for 6.6.127 + Stock/APatch compatibility")
           '
