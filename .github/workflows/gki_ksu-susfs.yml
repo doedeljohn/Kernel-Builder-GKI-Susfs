@@ -531,9 +531,9 @@ jobs:
           echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
           rm -f kernel_workspace/common/mm/rmap.c.rej kernel_workspace/common/fs/namei.c.rej
 
-          # 2. fs/namei.c auf Stock zurücksetzen und den 6.6.127-kompatiblen namei.c-Patch (angepasst auf v1.5.2) anwenden
-          echo ">>> Transplanting 6.6.127-compatible fs/namei.c hunks for SUSFS v1.5.2..."
-          git -C kernel_workspace/common checkout -- fs/namei.c
+          # 2. fs/namei.c und fs/namespace.c auf Stock zurücksetzen und den 6.6.127-kompatiblen Patch (angepasst auf v1.5.2) anwenden
+          echo ">>> Transplanting 6.6.127-compatible fs/namei.c & fs/namespace.c hunks for SUSFS v1.5.2..."
+          git -C kernel_workspace/common checkout -- fs/namei.c fs/namespace.c
           git -C kernel_workspace/susfs4ksu show origin/gki-android15-6.6:kernel_patches/50_add_susfs_in_gki-android15-6.6.patch > /tmp/susfs_latest.patch 2>/dev/null || \
           git -C kernel_workspace/susfs4ksu show origin/gki-android15-6.6-dev:kernel_patches/50_add_susfs_in_gki-android15-6.6.patch > /tmp/susfs_latest.patch
 
@@ -542,28 +542,31 @@ jobs:
               text = f.read()
 
           parts = text.split("diff --git ")
-          namei_diff = next(("diff --git " + p for p in parts if p.startswith("a/fs/namei.c ")), "")
-          if not namei_diff:
-              print("[-] Could not extract fs/namei.c diff from latest patch")
+          selected_diffs = "".join(
+              "diff --git " + p for p in parts
+              if p.startswith("a/fs/namei.c ") or p.startswith("a/fs/namespace.c ")
+          )
+          if not selected_diffs:
+              print("[-] Could not extract fs/namei.c or fs/namespace.c diff from latest patch")
               exit(1)
 
-          namei_diff = namei_diff.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
-          namei_diff = namei_diff.replace("INODE_STATE_SUS_PATH", "16777216")
-          namei_diff = namei_diff.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
-          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
-          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dentry->d_inode)", "unlikely(dentry->d_inode->i_state & 16777216)")
-          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(child->d_inode)", "unlikely(child->d_inode->i_state & 16777216)")
-          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(inode)", "unlikely(inode->i_state & 16777216)")
-          namei_diff = namei_diff.replace("susfs_is_inode_sus_path(path->dentry->d_inode)", "unlikely(path->dentry->d_inode->i_state & 16777216)")
+          selected_diffs = selected_diffs.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
+          selected_diffs = selected_diffs.replace("INODE_STATE_SUS_PATH", "16777216")
+          selected_diffs = selected_diffs.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
+          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
+          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(dentry->d_inode)", "unlikely(dentry->d_inode->i_state & 16777216)")
+          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(child->d_inode)", "unlikely(child->d_inode->i_state & 16777216)")
+          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(inode)", "unlikely(inode->i_state & 16777216)")
+          selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(path->dentry->d_inode)", "unlikely(path->dentry->d_inode->i_state & 16777216)")
 
-          with open("/tmp/namei_v152.patch", "w") as f:
-              f.write(namei_diff)
+          with open("/tmp/fs_v152.patch", "w") as f:
+              f.write(selected_diffs)
           '
-          (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/namei_v152.patch)
+          (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/fs_v152.patch)
 
           cat << 'EOF' >> kernel_workspace/common/include/linux/susfs.h
 
-          /* Compat defines for 6.6.127 namei.c transplant */
+          /* Compat defines for 6.6.127 namei.c & namespace.c transplant */
           #ifndef ND_STATE_LOOKUP_LAST
           #define ND_STATE_LOOKUP_LAST 32
           #endif
@@ -579,12 +582,15 @@ jobs:
           #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
           #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
           #endif
+          #ifndef CL_COPY_MNT_NS
+          #define CL_COPY_MNT_NS CL_SUSFS_COPY_MNT_NS
+          #endif
           EOF
 
           # Sicherstellen, dass susfs.h in fs/readdir.c eingebunden ist
           grep -q "linux/susfs.h" kernel_workspace/common/fs/readdir.c || sed -i '/#include <linux\/fs.h>/a #include <linux/susfs.h>' kernel_workspace/common/fs/readdir.c
 
-          rm -f /tmp/susfs_latest.patch /tmp/namei_v152.patch
+          rm -f /tmp/susfs_latest.patch /tmp/fs_v152.patch
 
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
             echo ">>> Adapting SUSFS v1.5.2 for Stock + APatch (prctl dispatcher)..."
