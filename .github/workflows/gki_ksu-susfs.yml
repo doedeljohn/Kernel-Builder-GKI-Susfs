@@ -561,21 +561,28 @@ jobs:
           '
           (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/namei_v152.patch)
 
-          # 3. Originalen v1.5.2 fs/namespace.c Patch für 6.6.127 bereinigen (ohne v2.x Mount-ID-Zwang!)
+          # 3. Originalen v1.5.2 fs/namespace.c Patch für 6.6.127 + Stock/APatch bereinigen
           python3 -c '
           p = "kernel_workspace/common/fs/namespace.c"
           c = open(p).read()
-          c = c.replace("!(flag & CL_SUSFS_COPY_MNT_NS)", "!(flags & CL_SUSFS_COPY_MNT_NS)")
-          c = c.replace("if (!retval && (!(flags & (MS_REMOUNT", "if (!ret && (!(flags & (MS_REMOUNT")
-          c = c.replace("susfs_auto_add_sus_ksu_default_mount(dir_name);", "susfs_auto_add_sus_ksu_default_mount(dev_name);")
+
+          c = c.replace("if (susfs_is_current_zygote_domain() && !(flag & CL_SUSFS_COPY_MNT_NS)) {", "if (0) {")
+          c = c.replace("if (susfs_is_current_zygote_domain() && !(flags & CL_SUSFS_COPY_MNT_NS)) {", "if (0) {")
+          c = c.replace("if (!retval && (!(flags & (MS_REMOUNT", "if (0 && (!(flags & (MS_REMOUNT")
+          c = c.replace("if (!ret && (!(flags & (MS_REMOUNT", "if (0 && (!(flags & (MS_REMOUNT")
+          c = c.replace("susfs_auto_add_sus_ksu_default_mount(dir_name);", "(void)0;")
+          c = c.replace("susfs_auto_add_sus_ksu_default_mount(dev_name);", "(void)0;")
+
           fn_marker = "void susfs_run_try_umount_for_current_mnt_ns(void)"
           if fn_marker in c:
               idx = c.index(fn_marker)
               end_idx = c.index("\n}\n", idx) + 3
               fn_block = c[idx:end_idx]
               c = c[:idx] + c[end_idx:] + "\n" + fn_block
+
+          c = "extern void susfs_try_umount_all(uid_t uid);\n" + c
           open(p, "w").write(c)
-          print(">>> Fixed original v1.5.2 fs/namespace.c hunks for 6.6.127")
+          print(">>> Cleaned fs/namespace.c for 6.6.127 + Stock/APatch compatibility")
           '
 
           cat << 'EOF' >> kernel_workspace/common/include/linux/susfs.h
