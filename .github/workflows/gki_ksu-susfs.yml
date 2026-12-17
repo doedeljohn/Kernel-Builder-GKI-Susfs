@@ -703,7 +703,7 @@ jobs:
                       if (susfs_dispatch_prctl(arg3, arg4, arg5) == 0)
                           return 0;
                   } else {
-                      if (susfs_dispatch_prctl(arg2, arg3, arg4) == 0)
+                      if (susfs_dispatch_prctl(arg2, arg3, arg5) == 0)
                           return 0;
                   }
               }
