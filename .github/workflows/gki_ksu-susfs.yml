@@ -595,6 +595,9 @@ jobs:
 
           # Sicherstellen, dass susfs.h in fs/readdir.c eingebunden ist
           grep -q "linux/susfs.h" kernel_workspace/common/fs/readdir.c || sed -i '/#include <linux\/fs.h>/a #include <linux/susfs.h>' kernel_workspace/common/fs/readdir.c
+          
+          # Formatstring-Typ für spoofed_size in fs/susfs.c korrigieren (%u -> %lld)
+          sed -i "s/spoofed_size: '%u'/spoofed_size: '%lld'/g" kernel_workspace/common/fs/susfs.c
 
           rm -f /tmp/susfs_latest.patch /tmp/fs_v152.patch
 
