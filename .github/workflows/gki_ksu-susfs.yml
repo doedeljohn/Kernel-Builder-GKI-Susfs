@@ -582,8 +582,14 @@ jobs:
           #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
           #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
           #endif
-          #ifndef CL_COPY_MNT_NS
-          #define CL_COPY_MNT_NS CL_SUSFS_COPY_MNT_NS
+          #ifndef VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT
+          #define VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT 0x10000000
+          #endif
+          #ifndef DEFAULT_KSU_MNT_ID
+          #define DEFAULT_KSU_MNT_ID DEFAULT_SUS_MNT_ID
+          #endif
+          #ifndef DEFAULT_KSU_MNT_GROUP_ID
+          #define DEFAULT_KSU_MNT_GROUP_ID DEFAULT_SUS_MNT_GROUP_ID
           #endif
           EOF
 
