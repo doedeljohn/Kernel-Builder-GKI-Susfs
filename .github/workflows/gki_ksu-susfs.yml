@@ -579,10 +579,11 @@ jobs:
           #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
           #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
           #endif
+          bool susfs_sus_ino_for_filldir64(unsigned long ino);
           EOF
 
-          # Deklaration von susfs_sus_ino_for_filldir64 in fs/readdir.c sicherstellen
-          sed -i '1i extern bool susfs_sus_ino_for_filldir64(unsigned long ino);' kernel_workspace/common/fs/readdir.c
+          # Sicherstellen, dass susfs.h in fs/readdir.c eingebunden ist
+          grep -q "linux/susfs.h" kernel_workspace/common/fs/readdir.c || sed -i '/#include <linux\/fs.h>/a #include <linux/susfs.h>' kernel_workspace/common/fs/readdir.c
 
           rm -f /tmp/susfs_latest.patch /tmp/namei_v152.patch
 
@@ -632,15 +633,15 @@ jobs:
                       ret_type = "void" if "void " in susfs_c.split(matched_fn)[0][-15:] else "int"
                       extern_decls.append(f"extern {ret_type} {matched_fn}({params});")
                       used_funcs.add(matched_fn)
-                  if "void __user **" in params:
-                      call = f"{matched_fn}((void __user **)&arg);"
-                  elif "void __user *" in params:
-                      call = f"{matched_fn}((void __user *)arg);"
+                  if "**" in params:
+                      call = f"{matched_fn}((void *)&arg);"
+                  elif "*" in params or "__user" in params:
+                      call = f"{matched_fn}((void *)arg);"
                   else:
                       call = f"{matched_fn}();"
                   switch_cases.append(f"            case {cmd_name}:\n                {call}\n                return 0;")
 
-          dispatcher_header = "\n/* SUSFS_PRCTL_HDR */\n#include <linux/susfs.h>\n#include <linux/uaccess.h>\n" + "\n".join(extern_decls) + "\nstatic int susfs_dispatch_prctl(unsigned long subcmd, unsigned long arg) {\n    switch (subcmd) {\n" + "\n".join(switch_cases) + "\n        default:\n            return -EINVAL;\n    }\n}\n"
+          dispatcher_header = "\n/* SUSFS_PRCTL_HDR */\n#include <linux/susfs.h>\n#include <linux/uaccess.h>\nstruct st_sus_su;\n" + "\n".join(extern_decls) + "\nstatic int susfs_dispatch_prctl(unsigned long subcmd, unsigned long arg) {\n    switch (subcmd) {\n" + "\n".join(switch_cases) + "\n        default:\n            return -EINVAL;\n    }\n}\n"
 
           dispatcher_hook = """
               /* SUSFS_PRCTL_HOOK */
