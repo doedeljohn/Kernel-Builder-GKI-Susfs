@@ -531,7 +531,7 @@ jobs:
           echo "obj-y += ksu_stubs.o" >> kernel_workspace/common/fs/Makefile
           rm -f kernel_workspace/common/mm/rmap.c.rej kernel_workspace/common/fs/namei.c.rej
 
-          # 2. fs/namei.c auf Stock zurücksetzen und den modernen 6.6.127-kompatiblen namei.c-Patch (angepasst auf v1.5.2) anwenden
+          # 2. fs/namei.c auf Stock zurücksetzen und den 6.6.127-kompatiblen namei.c-Patch (angepasst auf v1.5.2) anwenden
           echo ">>> Transplanting 6.6.127-compatible fs/namei.c hunks for SUSFS v1.5.2..."
           git -C kernel_workspace/common checkout -- fs/namei.c
           git -C kernel_workspace/susfs4ksu show origin/gki-android15-6.6:kernel_patches/50_add_susfs_in_gki-android15-6.6.patch > /tmp/susfs_latest.patch 2>/dev/null || \
@@ -541,33 +541,13 @@ jobs:
           with open("/tmp/susfs_latest.patch") as f:
               text = f.read()
 
-          # Nur den diff-Block für fs/namei.c herausschneiden
           parts = text.split("diff --git ")
           namei_diff = next(("diff --git " + p for p in parts if p.startswith("a/fs/namei.c ")), "")
           if not namei_diff:
               print("[-] Could not extract fs/namei.c diff from latest patch")
               exit(1)
 
-          # v2.x Macros/Helpers in v1.5.2-kompatible Checks umwandeln
-          # v2.x Macros/Helpers in v1.5.2-kompatible Checks umwandeln
           namei_diff = namei_diff.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
-          compat_defines = """#include <linux/susfs.h>
-          #ifndef ND_STATE_LOOKUP_LAST
-          #define ND_STATE_LOOKUP_LAST 32
-          #endif
-          #ifndef ND_STATE_OPEN_LAST
-          #define ND_STATE_OPEN_LAST 64
-          #endif
-          #ifndef ND_FLAGS_LOOKUP_LAST
-          #define ND_FLAGS_LOOKUP_LAST 16
-          #endif
-          #ifndef SUSFS_IS_INODE_OPEN_REDIRECT
-          #define SUSFS_IS_INODE_OPEN_REDIRECT(inode) (unlikely((inode)->i_state & 33554432))
-          #endif
-          #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
-          #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
-          #endif"""
-          namei_diff = namei_diff.replace("#include <linux/susfs.h>", compat_defines, 1)
           namei_diff = namei_diff.replace("INODE_STATE_SUS_PATH", "16777216")
           namei_diff = namei_diff.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
           namei_diff = namei_diff.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
@@ -580,9 +560,8 @@ jobs:
               f.write(namei_diff)
           '
           (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/namei_v152.patch)
+
           cat << 'EOF' >> kernel_workspace/common/include/linux/susfs.h
-          # Deklaration von susfs_sus_ino_for_filldir64 in fs/readdir.c sicherstellen
-          sed -i '1i extern bool susfs_sus_ino_for_filldir64(unsigned long ino);' kernel_workspace/common/fs/readdir.c
 
           /* Compat defines for 6.6.127 namei.c transplant */
           #ifndef ND_STATE_LOOKUP_LAST
@@ -601,7 +580,10 @@ jobs:
           #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
           #endif
           EOF
-          
+
+          # Deklaration von susfs_sus_ino_for_filldir64 in fs/readdir.c sicherstellen
+          sed -i '1i extern bool susfs_sus_ino_for_filldir64(unsigned long ino);' kernel_workspace/common/fs/readdir.c
+
           rm -f /tmp/susfs_latest.patch /tmp/namei_v152.patch
 
           if [ "${{ inputs.root_manager }}" == "Stock" ]; then
@@ -613,19 +595,21 @@ jobs:
           import os, re
 
           susfs_c_path = "kernel_workspace/common/fs/susfs.c"
+          susfs_h_path = "kernel_workspace/common/include/linux/susfs.h"
           susfs_def_path = "kernel_workspace/common/include/linux/susfs_def.h"
           sys_c_path = "kernel_workspace/common/kernel/sys.c"
 
           with open(susfs_c_path, "r") as f:
               susfs_c = f.read()
 
-          susfs_def = ""
-          if os.path.exists(susfs_def_path):
-              with open(susfs_def_path, "r") as f:
-                  susfs_def = f.read()
+          susfs_hdrs = ""
+          for hp in [susfs_h_path, susfs_def_path]:
+              if os.path.exists(hp):
+                  with open(hp, "r") as f:
+                      susfs_hdrs += "\n" + f.read()
 
           funcs = dict(re.findall(r"^(?:void|int)\s+(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)", susfs_c, re.MULTILINE))
-          cmds = dict(re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)", susfs_def))
+          cmds = dict(re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)", susfs_hdrs))
 
           switch_cases = []
           extern_decls = []
