@@ -568,8 +568,8 @@ jobs:
 
           c = c.replace("if (susfs_is_current_zygote_domain() && !(flag & CL_SUSFS_COPY_MNT_NS)) {", "if (0) {")
           c = c.replace("if (susfs_is_current_zygote_domain() && !(flags & CL_SUSFS_COPY_MNT_NS)) {", "if (0) {")
-          c = c.replace("if (!retval && (!(flags & (MS_REMOUNT", "if (0 && (!(flags & (MS_REMOUNT")
-          c = c.replace("if (!ret && (!(flags & (MS_REMOUNT", "if (0 && (!(flags & (MS_REMOUNT")
+          c = c.replace("if (!retval && (!(flags & (MS_REMOUNT", "if (0 && (!(0 & (MS_REMOUNT")
+          c = c.replace("if (!ret && (!(flags & (MS_REMOUNT", "if (0 && (!(0 & (MS_REMOUNT")
           c = c.replace("susfs_auto_add_sus_ksu_default_mount(dir_name);", "(void)0;")
           c = c.replace("susfs_auto_add_sus_ksu_default_mount(dev_name);", "(void)0;")
 
