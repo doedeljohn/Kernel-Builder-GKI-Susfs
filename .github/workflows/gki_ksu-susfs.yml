@@ -579,7 +579,6 @@ jobs:
           #ifndef SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK
           #define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) (unlikely((inode)->i_state & 33554432))
           #endif
-          bool susfs_sus_ino_for_filldir64(unsigned long ino);
           EOF
 
           # Sicherstellen, dass susfs.h in fs/readdir.c eingebunden ist
