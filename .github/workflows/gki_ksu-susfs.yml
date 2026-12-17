@@ -581,6 +581,8 @@ jobs:
           '
           (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/namei_v152.patch)
           cat << 'EOF' >> kernel_workspace/common/include/linux/susfs.h
+          # Deklaration von susfs_sus_ino_for_filldir64 in fs/readdir.c sicherstellen
+          sed -i '1i extern bool susfs_sus_ino_for_filldir64(unsigned long ino);' kernel_workspace/common/fs/readdir.c
 
           /* Compat defines for 6.6.127 namei.c transplant */
           #ifndef ND_STATE_LOOKUP_LAST
