@@ -586,10 +586,10 @@ jobs:
           #define VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT 0x10000000
           #endif
           #ifndef DEFAULT_KSU_MNT_ID
-          #define DEFAULT_KSU_MNT_ID DEFAULT_SUS_MNT_ID
+          #define DEFAULT_KSU_MNT_ID 500000
           #endif
           #ifndef DEFAULT_KSU_MNT_GROUP_ID
-          #define DEFAULT_KSU_MNT_GROUP_ID DEFAULT_SUS_MNT_GROUP_ID
+          #define DEFAULT_KSU_MNT_GROUP_ID 5000
           #endif
           EOF
 
