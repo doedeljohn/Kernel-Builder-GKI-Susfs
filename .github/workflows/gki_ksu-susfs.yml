@@ -607,6 +607,7 @@ jobs:
 
           # Sicherstellen, dass susfs.h in fs/readdir.c eingebunden ist & Boot-Schutz aktiv ist
           grep -q "linux/susfs.h" kernel_workspace/common/fs/readdir.c || sed -i '/#include <linux\/fs.h>/a #include <linux/susfs.h>' kernel_workspace/common/fs/readdir.c
+          grep -q "linux/susfs.h" kernel_workspace/common/fs/dcache.c || sed -i '/#include <linux\/fs.h>/a #include <linux/susfs.h>' kernel_workspace/common/fs/dcache.c
           sed -i 's/likely(current_cred()->user->android_kabi_reserved2 & 16777216)/(susfs_runtime_enabled \&\& current_uid().val >= 10000)/g' kernel_workspace/common/fs/*.c
 
           # Formatstring-Typ für spoofed_size in fs/susfs.c korrigieren (%u -> %lld)
