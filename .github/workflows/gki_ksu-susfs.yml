@@ -612,6 +612,9 @@ jobs:
 
           # Formatstring-Typ für spoofed_size in fs/susfs.c korrigieren (%u -> %lld)
           sed -i "s/spoofed_size: '%u'/spoofed_size: '%lld'/g" kernel_workspace/common/fs/susfs.c
+          sed -i 's/unlikely(\([a-zA-Z0-9_>-]*\)i_state & 16777216)/(0)/g' kernel_workspace/common/fs/namei.c
+          sed -i 's/unlikely(\([a-zA-Z0-9_>-]*\)i_state & 33554432)/(0)/g' kernel_workspace/common/fs/namei.c
+          sed -i 's/susfs_is_inode_open_redirect([^)]*)/(0)/g' kernel_workspace/common/fs/namei.c
 
           rm -f /tmp/susfs_latest.patch /tmp/namei_v152.patch
 
