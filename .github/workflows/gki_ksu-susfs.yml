@@ -688,17 +688,34 @@ jobs:
           )
 
           dispatcher_hook = (
-              "\n    /* SUSFS_PRCTL_HOOK */\n"
-              "    if (option == 0xdeadbeef) {\n"
-              "        if (arg2 == 0xdeadbeef) {\n"
-              "            if (susfs_dispatch_prctl(arg3, arg4, arg5) == 0)\n"
-              "                return 0;\n"
-              "        } else {\n"
-              "            if (susfs_dispatch_prctl(arg2, arg3, arg5) == 0)\n"
-              "                return 0;\n"
-              "        }\n"
-              "    }\n"
+              "\t/* SUSFS_PRCTL_HOOK */\n"
+              "\tcase 0xdeadbeef:\n"
+              "\t\tif (susfs_dispatch_prctl(arg2, arg3, arg5) == 0)\n"
+              "\t\t\treturn 0;\n"
+              "\t\terror = -EINVAL;\n"
+              "\t\tbreak;\n"
           )
+
+          with open(sys_c_path, "r") as f:
+              sys_c = f.read()
+
+          if "SUSFS_PRCTL_HOOK" not in sys_c:
+              sys_c = sys_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
+              new_sys_c, count = re.subn(
+                  r"(\tdefault:\n\t\terror = -EINVAL;\n\t\tbreak;)",
+                  dispatcher_hook + r"\1",
+                  sys_c,
+                  count=1
+              )
+              if count == 0:
+                  print("[-] ERROR: Could not match default case in sys_prctl")
+                  exit(1)
+              with open(sys_c_path, "w") as f:
+                  f.write(new_sys_c)
+              print(f">>> SUCCESS: Injected SUSFS v1.5.2 prctl case into sys_prctl switch with {len(switch_cases)} commands")
+          '
+            grep -n -C 12 "SUSFS_PRCTL_HOOK" kernel_workspace/common/kernel/sys.c
+          fi
 
           with open(sys_c_path, "r") as f:
               sys_c = f.read()
