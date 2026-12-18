@@ -717,9 +717,6 @@ jobs:
             grep -n -C 12 "SUSFS_PRCTL_HOOK" kernel_workspace/common/kernel/sys.c
           fi
 
-          with open(sys_c_path, "r") as f:
-              sys_c = f.read()
-
           if "SUSFS_PRCTL_HOOK" not in sys_c:
               sys_c = sys_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
               new_sys_c, count = re.subn(
