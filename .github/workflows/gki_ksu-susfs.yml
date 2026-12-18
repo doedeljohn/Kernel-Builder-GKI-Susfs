@@ -552,7 +552,7 @@ jobs:
 
           selected_diffs = selected_diffs.replace("<linux/susfs_def.h>", "<linux/susfs.h>")
           selected_diffs = selected_diffs.replace("INODE_STATE_SUS_PATH", "16777216")
-          selected_diffs = selected_diffs.replace("susfs_is_current_proc_umounted()", "likely(current_cred()->user->android_kabi_reserved2 & 16777216)")
+          selected_diffs = selected_diffs.replace("susfs_is_current_proc_umounted()", "(current_uid().val >= 10000)")
           selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(dir)", "unlikely(dir->i_state & 16777216)")
           selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(dentry->d_inode)", "unlikely(dentry->d_inode->i_state & 16777216)")
           selected_diffs = selected_diffs.replace("susfs_is_inode_sus_path(child->d_inode)", "unlikely(child->d_inode->i_state & 16777216)")
