@@ -717,24 +717,6 @@ jobs:
             grep -n -C 12 "SUSFS_PRCTL_HOOK" kernel_workspace/common/kernel/sys.c
           fi
 
-          if "SUSFS_PRCTL_HOOK" not in sys_c:
-              sys_c = sys_c.replace("#include <linux/syscalls.h>", "#include <linux/syscalls.h>\n" + dispatcher_header, 1)
-              new_sys_c, count = re.subn(
-                  r"(SYSCALL_DEFINE5\(prctl,\s*int,\s*option,\s*unsigned long,\s*arg2,\s*unsigned long,\s*arg3,\s*unsigned long,\s*arg4,\s*unsigned long,\s*arg5\)\s*\{)",
-                  r"\1\n" + dispatcher_hook,
-                  sys_c,
-                  count=1
-              )
-              if count == 0:
-                  print("[-] ERROR: Could not match SYSCALL_DEFINE5(prctl, ...)")
-                  exit(1)
-              with open(sys_c_path, "w") as f:
-                  f.write(new_sys_c)
-              print(f">>> SUCCESS: Injected SUSFS v1.5.2 prctl dispatcher into kernel/sys.c with {len(switch_cases)} commands")
-          '
-            grep -n -C 12 "SUSFS_PRCTL_HOOK" kernel_workspace/common/kernel/sys.c
-          fi
-
       - name: Configure Kconfigs and Fragments
         env:
           ENABLE_NOMOUNT: ${{ inputs.enable_nomount }}
