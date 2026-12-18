@@ -564,6 +564,9 @@ jobs:
           '
           (cd kernel_workspace/common && patch -p1 --no-backup-if-mismatch < /tmp/fs_v152.patch)
 
+          # Root-Prozesse (uid < 10000 wie init, apd, su) niemals durch SUSFS ausblenden
+          sed -i 's/likely(current_cred()->user->android_kabi_reserved2 & 16777216)/(current_uid().val >= 10000)/g' kernel_workspace/common/fs/*.c
+
           cat << 'EOF' >> kernel_workspace/common/include/linux/susfs.h
 
           /* Compat defines for 6.6.127 namei.c & namespace.c transplant */
